@@ -181,34 +181,65 @@ class Monitor(QWidget):
         p.setPen(QColor(f.TEXT))
         p.drawText(QRectF(bx + bw + 10, y - 12, rechts_b - 10, 24), Qt.AlignmentFlag.AlignVCenter, p.fontMetrics().elidedText(rechts, Qt.TextElideMode.ElideRight, int(rechts_b - 10)))
 
-    def _verlaufsgraph(self, p, x, y, w, h, werte, beschriftung):
+    def _verlaufsgraph(self, p, x, y, w, h, werte, cpu_pct, netz_verlauf=None, netz_jetzt=None):
+        """CPU als Fläche; mit netz_verlauf liegen Down (orange) und Up (hell) als dünne Linien im selben Graphen (eigene Skala bis zur Netz-Spitze)."""
         p.setPen(QPen(QColor(f.RAND), 1))
         p.setBrush(QColor("#0b0d12"))
         p.drawRoundedRect(QRectF(x, y, w, h), 8, 8)
+        kopf_h = 30
+        unten, hoch = y + h - 6, h - 6 - kopf_h
         p.setPen(QPen(QColor(f.RAND), 1, Qt.PenStyle.DotLine))
-        p.drawLine(QPointF(x + 6, y + h / 2), QPointF(x + w - 6, y + h / 2))
-        if len(werte) > 1:
-            n = 120
-            dx = (w - 12) / (n - 1)
-            punkte = [QPointF(x + 6 + (n - len(werte) + i) * dx, y + h - 6 - max(0.0, min(1.0, v)) * (h - 12)) for i, v in enumerate(werte)]
-            flaeche = QPainterPath()
-            flaeche.moveTo(punkte[0].x(), y + h - 6)
-            for pt in punkte:
-                flaeche.lineTo(pt)
-            flaeche.lineTo(punkte[-1].x(), y + h - 6)
-            flaeche.closeSubpath()
-            g = QLinearGradient(0, y, 0, y + h)
-            g.setColorAt(0, QColor(47, 125, 246, 120))
-            g.setColorAt(1, QColor(47, 125, 246, 10))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(g)
-            p.drawPath(flaeche)
-            p.setPen(QPen(QColor(f.BLAU2), 1.6))
+        p.drawLine(QPointF(x + 6, unten - hoch / 2), QPointF(x + w - 6, unten - hoch / 2))
+        n = 120
+        dx = (w - 12) / (n - 1)
+
+        def linie(vals, farbe, breite, flaeche_fuellen=False):
+            if len(vals) < 2:
+                return
+            punkte = [QPointF(x + 6 + (n - len(vals) + i) * dx, unten - max(0.0, min(1.0, v)) * hoch) for i, v in enumerate(vals)]
+            if flaeche_fuellen:
+                fl = QPainterPath()
+                fl.moveTo(punkte[0].x(), unten)
+                for pt in punkte:
+                    fl.lineTo(pt)
+                fl.lineTo(punkte[-1].x(), unten)
+                fl.closeSubpath()
+                g = QLinearGradient(0, y + kopf_h, 0, y + h)
+                g.setColorAt(0, QColor(47, 125, 246, 120))
+                g.setColorAt(1, QColor(47, 125, 246, 10))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(g)
+                p.drawPath(fl)
+            p.setPen(QPen(QColor(farbe), breite))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPolyline(punkte)
+
+        linie(werte, f.BLAU2, 1.6, True)
+        spitze = 0.0
+        if netz_verlauf:
+            spitze = max([max(a, b) for a, b in netz_verlauf] + [10 * 1024.0])
+            linie([a / spitze for a, _ in netz_verlauf], f.ORANGE, 1.2)
+            linie([b / spitze for _, b in netz_verlauf], "#cfe3ff", 1.2)
+        # Kopfzeile: CPU, dazu Netz-Werte in den Farben der Linien
         p.setFont(self._schrift(12, True))
         p.setPen(QColor(f.TEXT))
-        p.drawText(QPointF(x + 12, y + 20), beschriftung)
+        fm = p.fontMetrics()
+        text = f"CPU  {cpu_pct} %"
+        p.drawText(QPointF(x + 12, y + 20), text)
+        cx = x + 12 + fm.horizontalAdvance(text) + 18
+        if netz_jetzt is not None and netz_verlauf:
+            for pfeil, wert, farbe in (("↓", netz_jetzt[0], f.ORANGE), ("↑", netz_jetzt[1], "#cfe3ff")):
+                p.setPen(QColor(farbe))
+                t = f"{pfeil} {messwerte.rate(wert)}"
+                if cx + fm.horizontalAdvance(t) > x + w - 12:
+                    break
+                p.drawText(QPointF(cx, y + 20), t)
+                cx += fm.horizontalAdvance(t) + 14
+            p.setFont(self._schrift(10))
+            p.setPen(QColor(f.GEDAEMPFT))
+            rest = int(x + w - 12 - cx)
+            if rest > 90:
+                p.drawText(QRectF(cx, y + 8, rest, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Netz-Spitze {messwerte.rate(spitze)}")
         p.setFont(self.font())
 
     def _netzgraph(self, p, x, y, w, h, verlauf, beschriftung):
@@ -319,10 +350,12 @@ class Monitor(QWidget):
         spalte = (w - 40 - 28) / 2 if breit else w - 40
         links_x, rechts_x = x, x + spalte + 28
         grenze = h - 14
-        hoehe_g = max(60, min(170, int((grenze - y) * 0.26)))
+        kombi = an("cpu") and an("netz") and bool(s.get("netz_verlauf"))
+        hoehe_g = max(84 if kombi else 60, min(210 if kombi else 170, int((grenze - y) * (0.34 if kombi else 0.26))))
         ly = y
         if an("cpu") and ly + hoehe_g < grenze:
-            self._verlaufsgraph(p, links_x, ly, spalte, hoehe_g, s["verlauf"], f"CPU  {int(s['cpu'] * 100)} %")
+            self._verlaufsgraph(p, links_x, ly, spalte, hoehe_g, s["verlauf"], int(s["cpu"] * 100),
+                                s.get("netz_verlauf") if kombi else None, s["netz"] if kombi else None)
             ly += hoehe_g + 20
         if an("ram"):
             reihen = [("RAM", s["ram"], f"{messwerte.groesse(s['ram_gb'][0])} / {messwerte.groesse(s['ram_gb'][1])}", f.ORANGE if s["ram"] > .85 else f.BLAU2)]
@@ -337,7 +370,7 @@ class Monitor(QWidget):
                 p.drawText(QPointF(links_x, ly + 4), p.fontMetrics().elidedText(
                     f"Last {s['last']:.2f}  ·  {s['kerne']} Threads  ·  läuft seit {messwerte.laufzeit_text(s['laufzeit'])}", Qt.TextElideMode.ElideRight, int(spalte)))
                 ly += 28
-        if an("netz") and s.get("netz_verlauf") and ly + 70 < grenze:
+        if an("netz") and not kombi and s.get("netz_verlauf") and ly + 70 < grenze:
             hn = max(76, min(120, int((grenze - ly) * 0.22)))
             self._netzgraph(p, links_x, ly, spalte, hn, s["netz_verlauf"], f"Netz  ↓ {messwerte.rate(s['netz'][0])}   ↑ {messwerte.rate(s['netz'][1])}")
             ly += hn + 18

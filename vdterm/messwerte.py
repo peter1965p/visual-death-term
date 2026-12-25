@@ -31,7 +31,7 @@ def grenzen_speichern(g: dict) -> None:
     datei.write_text(json.dumps(d, indent=1))
 
 
-BLOCKNAMEN = {"ki": "Claude-Nutzung", "stunden": "Token pro Stunde", "cpu": "CPU-Verlauf", "ram": "RAM und Swap", "netz": "Netz-Verlauf",
+BLOCKNAMEN = {"ki": "Claude-Nutzung", "stunden": "Token pro Stunde", "cpu": "CPU-Verlauf", "ram": "RAM und Swap", "netz": "Netz (im CPU-Graphen)",
               "top": "Top-Prozesse", "temps": "Temperaturen", "platten": "Platten"}
 
 
