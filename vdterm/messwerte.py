@@ -1,5 +1,6 @@
 """Messwerte für den Monitor: System aus /proc, KI-Nutzung aus den Claude-Code-Dateien (im Hintergrund)."""
 import json
+import re
 import os
 import shutil
 import time
@@ -32,7 +33,7 @@ def grenzen_speichern(g: dict) -> None:
 
 
 BLOCKNAMEN = {"ki": "Claude-Nutzung", "stunden": "Token pro Stunde", "cpu": "CPU-Verlauf", "ram": "RAM und Swap", "netz": "Netz (im CPU-Graphen)",
-              "top": "Top-Prozesse", "temps": "Temperaturen", "platten": "Platten"}
+              "top": "Top-Prozesse", "temps": "Temperaturen", "platten": "Platten", "disk": "Datenträger-Rate", "ollama": "Ollama (falls es läuft)"}
 
 
 class Bloecke(QObject):
@@ -92,9 +93,17 @@ class _KiArbeit(QThread):
             self.fertig.emit({})
 
 
+class _OllamaArbeit(QThread):
+    fertig = pyqtSignal(object)
+
+    def run(self):
+        self.fertig.emit(ollama_abfragen())
+
+
 class Quelle(QObject):
     system = pyqtSignal(dict)
     ki = pyqtSignal(dict)
+    ollama = pyqtSignal(object)
 
     def __init__(self, eltern=None):
         super().__init__(eltern)
@@ -104,6 +113,10 @@ class Quelle(QObject):
         self.letzte_sys: dict = {}
         self._cpu_alt = None
         self._netz_alt = None
+        self._io_alt = None
+        self.io_verlauf: deque = deque(maxlen=120)
+        self.letzte_ollama = None
+        self._ollama_arbeit = None
         self._platten, self._platten_zeit = [], 0.0
         self._proz_alt, self._proz_zeit, self._top = {}, 0.0, []
         self._modell = cpu_modell()
@@ -118,8 +131,24 @@ class Quelle(QObject):
         self._t2 = QTimer(self)
         self._t2.timeout.connect(self.ki_lesen)
         self._t2.start(20000)
+        self._t3 = QTimer(self)
+        self._t3.timeout.connect(self.ollama_lesen)
+        self._t3.start(6000)
         QTimer.singleShot(300, self.messen)
         QTimer.singleShot(600, self.ki_lesen)
+        QTimer.singleShot(1200, self.ollama_lesen)
+
+    def ollama_lesen(self):
+        if self._aus or (self._ollama_arbeit is not None and self._ollama_arbeit.isRunning()):
+            return
+        self._ollama_arbeit = _OllamaArbeit(self)
+        self._ollama_arbeit.fertig.connect(self._ollama_da)
+        self._ollama_arbeit.start()
+
+    def _ollama_da(self, daten_):
+        if not self._aus:
+            self.letzte_ollama = daten_
+            self.ollama.emit(daten_)
 
     def grenzen_setzen(self, g: dict):
         self.grenzen = g
@@ -156,6 +185,9 @@ class Quelle(QObject):
                            "modell": self._modell, "top": self._top}
         self.netz_verlauf.append(self.letzte_sys["netz"])
         self.letzte_sys["netz_verlauf"] = list(self.netz_verlauf)
+        self.letzte_sys["io"] = self._io()
+        self.io_verlauf.append(self.letzte_sys["io"])
+        self.letzte_sys["io_verlauf"] = list(self.io_verlauf)
         self.system.emit(self.letzte_sys)
 
     def _cpu(self):
@@ -194,6 +226,14 @@ class Quelle(QObject):
         ram = (w.get("MemTotal", 0) - w.get("MemAvailable", 0), w.get("MemTotal", 0))
         swap = (w.get("SwapTotal", 0) - w.get("SwapFree", 0), w.get("SwapTotal", 0))
         return ram, swap
+
+    def _io(self):
+        lesen, schreiben = platten_io()
+        jetzt = time.time()
+        alt, self._io_alt = self._io_alt, (jetzt, lesen, schreiben)
+        if not alt or jetzt == alt[0]:
+            return (0.0, 0.0)
+        return (max(0.0, (lesen - alt[1]) / (jetzt - alt[0])), max(0.0, (schreiben - alt[2]) / (jetzt - alt[0])))
 
     def _netz(self):
         try:
@@ -235,8 +275,11 @@ class Quelle(QObject):
         self._aus = True
         self._t1.stop()
         self._t2.stop()
+        self._t3.stop()
         if self._arbeit:
             self._arbeit.wait(8000)
+        if self._ollama_arbeit:
+            self._ollama_arbeit.wait(2000)
 
 
 HWMON = Path("/sys/class/hwmon")
@@ -299,6 +342,46 @@ def platten(mounts: Path = Path("/proc/mounts")) -> list[dict]:
             continue
         aus.append({"ort": mp, "gesamt": gesamt, "belegt": gesamt - v.f_bfree * v.f_frsize})
     return aus
+
+
+_PLATTE_NAME = re.compile(r"^(sd[a-z]+|hd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme\d+n\d+|mmcblk\d+)$")
+
+
+def platten_io(diskstats: Path = Path("/proc/diskstats")) -> tuple[int, int]:
+    """Gelesene und geschriebene Bytes aller ganzen Datenträger seit dem Start (Partitionen zählen nicht doppelt)."""
+    lesen = schreiben = 0
+    for z in _lesen(diskstats).splitlines():
+        t = z.split()
+        if len(t) >= 10 and _PLATTE_NAME.match(t[2]):
+            try:
+                lesen += int(t[5]) * 512
+                schreiben += int(t[9]) * 512
+            except ValueError:
+                continue
+    return lesen, schreiben
+
+
+OLLAMA_URL = "http://127.0.0.1:11434"
+
+
+def ollama_abfragen(url: str = OLLAMA_URL, zeitlimit: float = 0.6) -> dict | None:
+    """Geladene Ollama-Modelle (GET /api/ps). None = Ollama läuft nicht oder antwortet nicht; es wird nie etwas gesendet außer dieser Abfrage an den eigenen Rechner."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/api/ps", timeout=zeitlimit) as r:
+            roh = json.loads(r.read(200_000).decode("utf-8", "replace"))
+    except (OSError, ValueError):
+        return None
+    modelle = []
+    for m in roh.get("models", []) if isinstance(roh, dict) else []:
+        if not isinstance(m, dict):
+            continue
+        try:
+            modelle.append({"name": str(m.get("name") or m.get("model") or "?")[:40], "groesse": int(m.get("size") or 0),
+                            "vram": int(m.get("size_vram") or 0), "bis": str(m.get("expires_at") or "")})
+        except (TypeError, ValueError):
+            continue
+    return {"modelle": modelle}
 
 
 SEITE = os.sysconf("SC_PAGE_SIZE")
@@ -369,6 +452,7 @@ while :; do
   echo "load $(cat /proc/loadavg)"
   echo "up $(cat /proc/uptime)"
   awk -F'[: ]+' 'NR>2 && $2!="lo" {rx+=$3; tx+=$11} END {print "net", rx+0, tx+0}' /proc/net/dev
+  awk '$3 ~ /^(sd[a-z]+|hd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+)$/ {r+=$6; w+=$10} END {print "io", r*512, w*512}' /proc/diskstats 2>/dev/null
   for h in /sys/class/hwmon/hwmon*; do
     [ -r "$h/name" ] || continue
     echo "hw $(cat "$h/name")"
@@ -390,7 +474,7 @@ def fern_auswerten(zeilen: list[str], alt: dict, jetzt: float) -> tuple[dict, di
     """Ein Messblock der fernen Maschine → dasselbe Wörterbuch wie beim lokalen Monitor; alt = Zustand der letzten Messung."""
     neu = dict(alt)
     w: dict = {"cpu": 0.0, "ram": 0.0, "swap": 0.0, "platte": 0.0, "last": 0.0, "kerne": alt.get("kerne", 1), "laufzeit": 0.0, "netz": (0.0, 0.0),
-               "ram_gb": (0, 0), "swap_gb": (0, 0), "platten": [], "temps": [], "luefter": [], "modell": alt.get("modell", ""), "top": []}
+               "ram_gb": (0, 0), "swap_gb": (0, 0), "platten": [], "temps": [], "luefter": [], "modell": alt.get("modell", ""), "top": [], "io": (0.0, 0.0)}
     mem, geraet, sensoren, geraete, gesehen, zaehler = {}, None, {}, [], set(), {}
     for z in zeilen:
         t = z.split()
@@ -416,6 +500,12 @@ def fern_auswerten(zeilen: list[str], alt: dict, jetzt: float) -> tuple[dict, di
                 if a and jetzt > a[0]:
                     w["netz"] = (max(0.0, (rx - a[1]) / (jetzt - a[0])), max(0.0, (tx - a[2]) / (jetzt - a[0])))
                 neu["netz"] = (jetzt, rx, tx)
+            elif t[0] == "io":
+                lesen_, schreiben_ = int(float(t[1])), int(float(t[2]))
+                a = alt.get("io")
+                if a and jetzt > a[0]:
+                    w["io"] = (max(0.0, (lesen_ - a[1]) / (jetzt - a[0])), max(0.0, (schreiben_ - a[2]) / (jetzt - a[0])))
+                neu["io"] = (jetzt, lesen_, schreiben_)
             elif t[0] == "hw":
                 if geraet is not None and sensoren:
                     geraete.append((geraet, sensoren))
@@ -460,6 +550,7 @@ class FernQuelle(QObject):
     system = pyqtSignal(dict)
     ki = pyqtSignal(dict)
     status_geaendert = pyqtSignal(str)
+    ollama = pyqtSignal(object)
 
     def __init__(self, ziel: str, eltern=None):
         super().__init__(eltern)
@@ -469,6 +560,8 @@ class FernQuelle(QObject):
         self.letzte_ki, self.letzte_sys, self.status = {}, {}, "verbinde …"
         self.cpu_verlauf: deque = deque(maxlen=120)
         self.netz_verlauf: deque = deque(maxlen=120)
+        self.io_verlauf: deque = deque(maxlen=120)
+        self.letzte_ollama = None
         self._zustand: dict = {}
         self._block: list[str] = []
         self._puffer = b""
@@ -510,7 +603,8 @@ class FernQuelle(QObject):
         w, self._zustand = fern_auswerten(self._block, self._zustand, time.time())
         self.cpu_verlauf.append(w["cpu"])
         self.netz_verlauf.append(w["netz"])
-        w["verlauf"], w["netz_verlauf"] = list(self.cpu_verlauf), list(self.netz_verlauf)
+        self.io_verlauf.append(w["io"])
+        w["verlauf"], w["netz_verlauf"], w["io_verlauf"] = list(self.cpu_verlauf), list(self.netz_verlauf), list(self.io_verlauf)
         self.letzte_sys = w
         self._setze_status("")
         self.system.emit(w)

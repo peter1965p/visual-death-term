@@ -203,6 +203,52 @@ class Messwerte(unittest.TestCase):
         self.assertEqual(len(messwerte.prozess_ticks()) > 5, True)
 
 
+class DatentraegerUndOllama(unittest.TestCase):
+    def test_platten_io_zaehlt_nur_ganze_datentraeger(self):
+        from vdterm import messwerte
+        with tempfile.TemporaryDirectory() as d:
+            ds = Path(d) / "diskstats"
+            ds.write_text("   8 0 sda 1 0 100 0 1 0 50 0 0 0 0\n   8 1 sda1 1 0 99 0 1 0 49 0 0 0 0\n"
+                          " 259 0 nvme0n1 1 0 10 0 1 0 5 0 0 0 0\n 259 1 nvme0n1p1 1 0 10 0 1 0 5 0 0 0 0\n   7 0 loop0 1 0 7 0 1 0 7 0 0 0 0\n 251 0 zram0 1 0 8 0 1 0 8 0 0 0 0\n")
+            self.assertEqual(messwerte.platten_io(ds), (110 * 512, 55 * 512))
+
+    def test_ollama_abfrage_mit_attrappe(self):
+        import http.server
+        import json as _json
+        import threading
+        from vdterm import messwerte
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/api/ps":
+                    body = _json.dumps({"models": [{"name": "llama3:8b", "size": 6_000_000_000, "size_vram": 4_500_000_000, "expires_at": "x"}, "kaputt"]}).encode()
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            r = messwerte.ollama_abfragen(f"http://127.0.0.1:{srv.server_port}")
+            self.assertEqual([m["name"] for m in r["modelle"]], ["llama3:8b"])
+            self.assertEqual(r["modelle"][0]["vram"], 4_500_000_000)
+        finally:
+            srv.shutdown()
+        self.assertIsNone(messwerte.ollama_abfragen(f"http://127.0.0.1:{srv.server_port}"))   # nichts mehr da → None
+
+    def test_fern_io_wird_zur_rate(self):
+        from vdterm import messwerte
+        _, z = messwerte.fern_auswerten(["io 1000 2000"], {}, 100.0)
+        w, _ = messwerte.fern_auswerten(["io 3000 2500"], z, 102.0)
+        self.assertEqual(w["io"], (1000.0, 250.0))
+
+
 class FernMonitor(unittest.TestCase):
     def test_ferne_messung_wird_wie_lokal_ausgewertet(self):
         from vdterm import messwerte

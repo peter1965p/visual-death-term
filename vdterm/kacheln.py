@@ -106,6 +106,9 @@ class Monitor(QWidget):
         quelle.ki.connect(self._ki)
         if hasattr(quelle, "status_geaendert"):
             quelle.status_geaendert.connect(lambda _t: self.update())
+        self.ollama_daten = getattr(quelle, "letzte_ollama", None)
+        if hasattr(quelle, "ollama"):
+            quelle.ollama.connect(self._ollama)
         self.bl = messwerte.bloecke()
         self.bl.geaendert.connect(self.update)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
@@ -138,6 +141,10 @@ class Monitor(QWidget):
             m.addSeparator()
             m.addAction("Obergrenzen einstellen …").triggered.connect(self.grenzen_dialog)
         m.exec(e.globalPos())
+
+    def _ollama(self, daten_):
+        self.ollama_daten = daten_
+        self.update()
 
     def aufraeumen(self):
         if isinstance(self.quelle, messwerte.FernQuelle):
@@ -256,14 +263,15 @@ class Monitor(QWidget):
                 p.drawText(QRectF(cx, y + 8, rest, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"Netz-Spitze {messwerte.rate(spitze)}")
         p.setFont(self.font())
 
-    def _netzgraph(self, p, x, y, w, h, verlauf, beschriftung):
+    def _netzgraph(self, p, x, y, w, h, verlauf, beschriftung, farben=(f.ORANGE, f.SCHNELL), mindest=10 * 1024.0):
+        """Zwei Linien (z. B. Down/Up oder Lesen/Schreiben) auf einer gemeinsamen Skala bis zur Spitze."""
         p.setPen(QPen(QColor(f.RAND), 1))
         p.setBrush(QColor("#0b0d12"))
         p.drawRoundedRect(QRectF(x, y, w, h), 8, 8)
         n = 120
         dx = (w - 12) / (n - 1)
-        spitze = max([max(a, b) for a, b in verlauf] + [10 * 1024.0])
-        for index, farbe in ((0, f.ORANGE), (1, f.SCHNELL)):
+        spitze = max([max(a, b) for a, b in verlauf] + [mindest])
+        for index, farbe in enumerate(farben):
             if len(verlauf) < 2:
                 break
             punkte = [QPointF(x + 6 + (n - len(verlauf) + i) * dx, y + h - 6 - min(1.0, v[index] / spitze) * (h - 32)) for i, v in enumerate(verlauf)]
@@ -274,9 +282,10 @@ class Monitor(QWidget):
                     flaeche.lineTo(pt)
                 flaeche.lineTo(punkte[-1].x(), y + h - 6)
                 flaeche.closeSubpath()
+                c = QColor(farbe)
                 g = QLinearGradient(0, y, 0, y + h)
-                g.setColorAt(0, QColor(255, 154, 46, 80))
-                g.setColorAt(1, QColor(255, 154, 46, 8))
+                g.setColorAt(0, QColor(c.red(), c.green(), c.blue(), 80))
+                g.setColorAt(1, QColor(c.red(), c.green(), c.blue(), 8))
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(g)
                 p.drawPath(flaeche)
@@ -285,11 +294,33 @@ class Monitor(QWidget):
             p.drawPolyline(punkte)
         p.setFont(self._schrift(12, True))
         p.setPen(QColor(f.TEXT))
+        breite = p.fontMetrics().horizontalAdvance(beschriftung)
         p.drawText(QPointF(x + 12, y + 18), beschriftung)
-        p.setFont(self._schrift(10))
-        p.setPen(QColor(f.GEDAEMPFT))
-        p.drawText(QRectF(x, y + 4, w - 10, 16), Qt.AlignmentFlag.AlignRight, f"Spitze {messwerte.rate(spitze)}")
+        if x + 12 + breite + 110 < x + w:
+            p.setFont(self._schrift(10))
+            p.setPen(QColor(f.GEDAEMPFT))
+            p.drawText(QRectF(x, y + 4, w - 10, 16), Qt.AlignmentFlag.AlignRight, f"Spitze {messwerte.rate(spitze)}")
         p.setFont(self.font())
+
+    def _ollama_teil(self, p, x, y, w, grenze):
+        o = self.ollama_daten
+        y = self._kopf(p, x, y, "OLLAMA", "läuft" if o is not None else "", w)
+        modelle = (o or {}).get("modelle", [])
+        if not modelle:
+            p.setPen(QColor(f.GEDAEMPFT))
+            p.drawText(QPointF(x, y + 4), "kein Modell geladen")
+            return y + 26
+        for m in modelle[:4]:
+            if y + 30 >= grenze:
+                break
+            anteil = (m["vram"] / m["groesse"]) if m["groesse"] else 0.0
+            p.setPen(QColor(f.TEXT))
+            p.drawText(QRectF(x, y - 10, w - 150, 20), Qt.AlignmentFlag.AlignVCenter, p.fontMetrics().elidedText(m["name"], Qt.TextElideMode.ElideRight, int(w - 156)))
+            p.setPen(QColor(f.GEDAEMPFT))
+            p.drawText(QRectF(x + w - 150, y - 10, 150, 20), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                       f"{messwerte.groesse(m['groesse'])}  ·  GPU {int(anteil * 100)} %")
+            y += 24
+        return y + 8
 
     def _ki_teil(self, p, x, y, w, h, system_platz):
         k = self.ki or {}
@@ -426,6 +457,14 @@ class Monitor(QWidget):
                 self._balken(p, rx, ry, spalte, pct, ort, f"{messwerte.groesse(d['belegt'])} / {messwerte.groesse(d['gesamt'])}",
                              f.ROT if pct > .92 else f.ORANGE if pct > .8 else f.BLAU2, links=96, rechts_b=120)
                 ry += 30
+            ry += 8
+        if an("disk") and s.get("io_verlauf") and ry + 80 < grenze:
+            hd = max(70, min(110, int((grenze - ry) * 0.3)))
+            self._netzgraph(p, rx, ry, spalte, hd, s["io_verlauf"],
+                            f"Platte  Lesen {messwerte.rate(s['io'][0])} · Schreiben {messwerte.rate(s['io'][1])}", farben=(f.BLAU2, f.ORANGE), mindest=1024 * 1024.0)
+            ry += hd + 18
+        if an("ollama") and self.ollama_daten is not None and ry + 50 < grenze:
+            ry = self._ollama_teil(p, rx, ry, spalte, grenze)
 
     def paintEvent(self, e):
         p = QPainter(self)
