@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Visual Death Term
+GenericName=Terminal
+Comment=Terminal mit Reitern, Kacheln, Befehlspalette und KI-Monitor
+Exec=python3 -m vdterm %U
+Icon=visual-death-term
+Terminal=false
+Categories=System;TerminalEmulator;Utility;
+Keywords=terminal;konsole;shell;ssh;bash;
+StartupWMClass=visual-death-term

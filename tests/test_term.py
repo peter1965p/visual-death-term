@@ -1,0 +1,237 @@
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+from PyQt6.QtCore import Qt  # noqa: E402
+from PyQt6.QtWidgets import QApplication  # noqa: E402
+
+from vdterm import daten, farben, nutzung  # noqa: E402
+from vdterm.emulator import Terminal, standard_shell, taste_zu_bytes  # noqa: E402
+
+app = QApplication.instance() or QApplication([])
+
+
+def warten(s=1.0, bis=None):
+    ende = time.time() + s
+    while time.time() < ende:
+        app.processEvents()
+        time.sleep(0.01)
+        if bis and bis():
+            break
+
+
+class Tasten(unittest.TestCase):
+    K = Qt.KeyboardModifier
+
+    def test_pfeile_normal_und_anwendung(self):
+        self.assertEqual(taste_zu_bytes(Qt.Key.Key_Up, self.K.NoModifier, "", False), b"\x1b[A")
+        self.assertEqual(taste_zu_bytes(Qt.Key.Key_Up, self.K.NoModifier, "", True), b"\x1bOA")
+
+    def test_strg_buchstabe_ist_steuerzeichen(self):
+        self.assertEqual(taste_zu_bytes(Qt.Key.Key_C, self.K.ControlModifier, "\x03", False), b"\x03")
+        self.assertEqual(taste_zu_bytes(Qt.Key.Key_K, self.K.ControlModifier, "\x0b", False), b"\x0b")
+
+    def test_strg_umschalt_gehoert_nicht_der_shell(self):
+        self.assertIsNone(taste_zu_bytes(Qt.Key.Key_K, self.K.ControlModifier | self.K.ShiftModifier, "\x0b", False))
+
+    def test_alt_und_umlaut(self):
+        self.assertEqual(taste_zu_bytes(Qt.Key.Key_B, self.K.AltModifier, "b", False), b"\x1bb")
+        self.assertEqual(taste_zu_bytes(Qt.Key.Key_Udiaeresis, self.K.NoModifier, "ü", False), "ü".encode())
+
+    def test_strg_pfeil_modifikator(self):
+        self.assertEqual(taste_zu_bytes(Qt.Key.Key_Right, self.K.ControlModifier, "", False), b"\x1b[1;5C")
+
+
+class Shell(unittest.TestCase):
+    def test_standard_ist_bash_auch_wenn_shell_fish_sagt(self):
+        alt = os.environ.get("SHELL")
+        os.environ["SHELL"] = "/usr/bin/fish"
+        try:
+            self.assertTrue(standard_shell().endswith("bash"))
+        finally:
+            os.environ["SHELL"] = alt or "/bin/bash"
+
+    def test_heredoc_laeuft_wie_in_bash(self):
+        t = Terminal(None, tempfile.gettempdir())
+        t.resize(700, 240)
+        t.show()
+        warten(0.6)
+        t.schreiben("cat <<'EOF'\nzeile $HOME\nEOF\r")
+        warten(3, lambda: any(z.startswith("zeile $HOME") for z in t.screen.display))
+        self.assertTrue(any(z.startswith("zeile $HOME") for z in t.screen.display))
+        t.beenden()
+
+    def test_befehl_laeuft_und_farbe_kommt_an(self):
+        t = Terminal(["/bin/sh", "-c", "printf 'hallo \\033[38;2;255;154;46mfarbe\\033[0m ❯ ü\\n'; sleep 0.2"])
+        t.resize(500, 200)
+        t.show()
+        warten(3, lambda: not t.lebt)
+        zeile = t.screen.display[0]
+        self.assertIn("hallo farbe ❯ ü", zeile)
+        zeichen = t.screen.buffer[0][6]
+        self.assertEqual(farben.terminalfarbe(zeichen.fg, False, None).name(), "#ff9a2e")
+        self.assertFalse(t.lebt)
+
+    def test_eingabe_geht_an_die_shell(self):
+        t = Terminal(["/bin/sh"])
+        t.resize(500, 200)
+        t.show()
+        warten(0.5)
+        t.schreiben("echo abc$((1+2))\r")
+        warten(3, lambda: any(z.startswith("abc3") for z in t.screen.display))
+        self.assertTrue(any(z.startswith("abc3") for z in t.screen.display))
+        t.beenden()
+
+    def test_geklammertes_einfuegen(self):
+        t = Terminal(["/bin/sh"])
+        t.screen.geklammert = True
+        gesendet = []
+        t.schreiben = gesendet.append
+        t.einfuegen("ls\n")
+        self.assertEqual(gesendet[0], b"\x1b[200~ls\n\x1b[201~")
+        t.beenden()
+
+
+class Daten(unittest.TestCase):
+    def test_ssh_hosts_ohne_platzhalter(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d) / "config"
+            c.write_text("Host *\n  ServerAliveInterval 30\nHost pve proxmox\n  HostName 192.168.178.210\nHost web # Kommentar\n  HostName example.org\n")
+            h = daten.ssh_hosts(c)
+        self.assertEqual([x["name"] for x in h], ["pve", "proxmox", "web"])
+        self.assertEqual(h[0]["adresse"], "192.168.178.210")
+
+    def test_ziel_gueltig_lehnt_optionen_und_shell_zeichen_ab(self):
+        for gut in ("pve", "peter@192.168.178.210", "host.example.org", "u@[::1]"):
+            self.assertTrue(daten.ziel_gueltig(gut), gut)
+        for schlecht in ("-oProxyCommand=evil", "a;b", "a b", "$(x)", "a`b`", "", "a\nb", "-v"):
+            self.assertFalse(daten.ziel_gueltig(schlecht), schlecht)
+
+    def test_verlauf_neueste_zuerst_ohne_doppelte_mit_zeit(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = Path(d) / ".bash_history"
+            b.write_text("ls\n#1700000000\ngit status\nls\ncd x\n")
+            z = Path(d) / ".zsh_history"
+            z.write_text(": 1700000100:0;make test\n")
+            v = daten.verlauf([b, z])
+        self.assertEqual([e["befehl"] for e in v], ["make test", "cd x", "ls", "git status"])
+        self.assertEqual(v[0]["zeit"], 1700000100)
+        self.assertEqual(v[3]["zeit"], 1700000000)
+
+    def test_host_speichern_und_entfernen(self):
+        with tempfile.TemporaryDirectory() as d:
+            daten.KONFIG = Path(d)
+            daten.HOSTS_DATEI = Path(d) / "hosts.json"
+            daten.host_speichern("pbx", "root@192.168.178.220")
+            self.assertEqual(daten.eigene_hosts()[0]["ziel"], "root@192.168.178.220")
+            with self.assertRaises(ValueError):
+                daten.host_speichern("böse", "-oProxyCommand=x")
+            daten.host_entfernen("pbx")
+            self.assertEqual(daten.eigene_hosts(), [])
+
+    def test_vor(self):
+        self.assertEqual(daten.vor(1000, 1090), "vor 1 Min")
+        self.assertEqual(daten.vor(0), "")
+
+
+class Nutzung(unittest.TestCase):
+    def zeile(self, wann, ein=10, aus=20, neu=100, lesen=1000, modell="claude-sonnet-5-5", rid="r"):
+        from datetime import datetime, timezone
+        return json.dumps({"timestamp": datetime.fromtimestamp(wann, timezone.utc).isoformat().replace("+00:00", "Z"), "requestId": rid,
+                           "message": {"id": "m" + rid, "model": modell, "usage": {"input_tokens": ein, "output_tokens": aus,
+                                                                                  "cache_creation_input_tokens": neu, "cache_read_input_tokens": lesen}}}) + "\n"
+
+    def test_leser_zaehlt_doppelte_nur_einmal_und_liest_inkrementell(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "projects" / "x"
+            p.mkdir(parents=True)
+            datei = p / "s1.jsonl"
+            jetzt = time.time()
+            datei.write_text(self.zeile(jetzt - 60, rid="1") + self.zeile(jetzt - 60, rid="1") + self.zeile(jetzt - 30, rid="2"))
+            l = nutzung.Leser(Path(d))
+            l.aktualisieren()
+            self.assertEqual(len(l.eintraege), 2)
+            with open(datei, "a") as f:
+                f.write(self.zeile(jetzt - 10, rid="3"))
+                f.write('{"halbe zeile')
+            l.aktualisieren()
+            self.assertEqual(len(l.eintraege), 3)
+
+    def test_auswertung_fenster_heute_kontext(self):
+        jetzt = time.time()
+        e = [(jetzt - 600, 130, 1000, "claude-sonnet-5-5", 1110, "s"), (jetzt - 60, 130, 5000, "claude-sonnet-5-5", 5110, "s")]
+        a = nutzung.auswerten(e, jetzt)
+        self.assertTrue(a["aktiv"])
+        self.assertEqual(a["fenster"], 260)
+        self.assertEqual(a["kontext"], 5110)
+        self.assertEqual(a["kontext_max"], 200_000)
+        self.assertAlmostEqual(a["fenster_pct"], 1.0)           # einziges Fenster = höchster Wert
+        self.assertEqual(nutzung.auswerten(e, jetzt, {"fenster": 1000})["fenster_pct"], 0.26)
+
+    def test_sitzung_zaehlt_nur_zusammenhaengende_aktivitaet(self):
+        jetzt = time.time()
+        e = [(jetzt - 5 * 86400, 1, 0, "m", 1, "s"), (jetzt - 1500, 1, 0, "m", 1, "s"), (jetzt - 100, 1, 0, "m", 1, "s")]
+        self.assertEqual(nutzung.auswerten(e, jetzt)["sitzung_min"], 25)
+
+    def test_ohne_eintraege(self):
+        self.assertFalse(nutzung.auswerten([])["da"])
+
+    def test_kurz_und_dauer(self):
+        self.assertEqual(nutzung.kurz(18_400_000), "18,4 Mio")
+        self.assertEqual(nutzung.kurz(148_000), "148 k")
+        self.assertEqual(nutzung.dauer(221), "3 Std 41 Min")
+
+
+class Fenster(unittest.TestCase):
+    def test_reiter_teilen_schliessen_und_palette(self):
+        from vdterm.fenster import Hauptfenster
+        w = Hauptfenster(ordner=tempfile.gettempdir())
+        w.show()
+        warten(0.5)
+        self.assertEqual(w.reiter.count(), 1)
+        seite = w.aktuelle_seite()
+        self.assertEqual(len(seite.kacheln()), 2)           # Shell + Monitor
+        w.teilen_aktive(Qt.Orientation.Vertical)
+        self.assertEqual(len(seite.kacheln()), 3)
+        w.neuer_reiter()
+        self.assertEqual(w.reiter.count(), 2)
+        w.reiter.setCurrentIndex(0)
+        self.assertIs(w.aktuelle_seite(), seite)
+        w.palette.oeffnen(w.aktionen(), hosts=[{"name": "pve", "ziel": "pve", "adresse": "1.2.3.4"}],
+                          eintraege=[{"befehl": "git status", "zeit": 0}, {"befehl": "ls", "zeit": 0}])
+        w.palette.suche.setText("git")
+        self.assertEqual(sum(1 for i in range(w.palette.liste.count()) if w.palette.liste.item(i).data(Qt.ItemDataRole.UserRole + 1) == "verlauf"), 1)
+        w.palette.schliessen()
+        k = seite.aktive
+        w.kachel_schliessen(k, nachfragen=False)
+        self.assertEqual(len(seite.kacheln()), 2)
+        w.beenden_bestaetigt = True
+        w.close()
+
+    def test_exit_schliesst_die_kachel(self):
+        from vdterm.fenster import Hauptfenster
+        w = Hauptfenster(ordner=tempfile.gettempdir())
+        w.show()
+        seite = w.aktuelle_seite()
+        t = seite.terminals()[0]
+        t.schreiben("exit\r")
+        warten(4, lambda: len(seite.kacheln()) == 1)
+        self.assertEqual(len(seite.kacheln()), 1)           # nur der Monitor bleibt
+        w.beenden_bestaetigt = True
+        w.close()
+
+    def test_ungueltiger_host_startet_nichts(self):
+        from vdterm.fenster import Hauptfenster
+        w = Hauptfenster(ordner=tempfile.gettempdir())
+        w.host_reiter({"name": "x", "ziel": "-oProxyCommand=evil"})
+        self.assertEqual(w.reiter.count(), 1)
+        w.beenden_bestaetigt = True
+        w.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
