@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["VDTERM_KEIN_UPDATE"] = "1"
 os.environ["HISTFILE"] = os.path.join(tempfile.mkdtemp(), "verlauf")   # Tests dürfen nie in die echte Verlaufsdatei schreiben
 from PyQt6.QtCore import Qt  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402

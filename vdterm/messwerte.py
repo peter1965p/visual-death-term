@@ -3,7 +3,10 @@ import json
 import re
 import os
 import shutil
+import atexit
+import threading
 import time
+import weakref
 from collections import deque
 from pathlib import Path
 
@@ -93,20 +96,31 @@ class _KiArbeit(QThread):
             self.fertig.emit({})
 
 
-class _OllamaArbeit(QThread):
-    fertig = pyqtSignal(object)
+_LEBENDE: "weakref.WeakSet" = weakref.WeakSet()
 
-    def run(self):
-        self.fertig.emit(ollama_abfragen())
+
+def alle_beenden():
+    """Beendet alle noch laufenden Messquellen (Threads, ssh-Prozesse); wird beim Programmende aufgerufen, damit Qt nie einen laufenden Thread zerstört."""
+    for q in list(_LEBENDE):
+        try:
+            q.beenden()
+        except RuntimeError:       # das Qt-Objekt ist schon abgebaut
+            pass
+
+
+atexit.register(alle_beenden)
 
 
 class Quelle(QObject):
     system = pyqtSignal(dict)
     ki = pyqtSignal(dict)
     ollama = pyqtSignal(object)
+    _ollama_fertig = pyqtSignal(object)
 
     def __init__(self, eltern=None):
         super().__init__(eltern)
+        _LEBENDE.add(self)
+        self._ollama_fertig.connect(self._ollama_da)
         self.ki_da = nutzung.vorhanden()
         self.leser = nutzung.Leser() if self.ki_da else None
         self.letzte_ki: dict = {}
@@ -139,10 +153,17 @@ class Quelle(QObject):
         QTimer.singleShot(1200, self.ollama_lesen)
 
     def ollama_lesen(self):
-        if self._aus or (self._ollama_arbeit is not None and self._ollama_arbeit.isRunning()):
+        if self._aus or (self._ollama_arbeit is not None and self._ollama_arbeit.is_alive()):
             return
-        self._ollama_arbeit = _OllamaArbeit(self)
-        self._ollama_arbeit.fertig.connect(self._ollama_da)
+        # normaler Hintergrund-Thread statt QThread: beim Beenden mitten in der Abfrage gibt es so nie einen Qt-Abbruch
+
+        def abfragen():
+            ergebnis = ollama_abfragen()
+            try:
+                self._ollama_fertig.emit(ergebnis)
+            except RuntimeError:     # das Qt-Objekt ist schon weg
+                pass
+        self._ollama_arbeit = threading.Thread(target=abfragen, daemon=True)
         self._ollama_arbeit.start()
 
     def _ollama_da(self, daten_):
@@ -279,7 +300,7 @@ class Quelle(QObject):
         if self._arbeit:
             self._arbeit.wait(8000)
         if self._ollama_arbeit:
-            self._ollama_arbeit.wait(2000)
+            self._ollama_arbeit.join(1.5)
 
 
 HWMON = Path("/sys/class/hwmon")
@@ -556,6 +577,7 @@ class FernQuelle(QObject):
         super().__init__(eltern)
         if not daten.ziel_gueltig(ziel):
             raise ValueError("ungültiges Ziel")
+        _LEBENDE.add(self)
         self.ziel, self.ki_da, self.grenzen = ziel, False, {}
         self.letzte_ki, self.letzte_sys, self.status = {}, {}, "verbinde …"
         self.cpu_verlauf: deque = deque(maxlen=120)

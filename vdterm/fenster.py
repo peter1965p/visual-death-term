@@ -310,7 +310,8 @@ class Hauptfenster(QWidget):
         self.info_timer.timeout.connect(self.infos)
         self.info_timer.start(1000)
         self.neuer_reiter(layout="2", befehl=befehl, ordner=ordner)
-        QTimer.singleShot(8000, lambda: update_ui.suchen(self))
+        if not os.environ.get("VDTERM_KEIN_UPDATE"):       # die Tests setzen das: sie sollen nie das Netz brauchen
+            QTimer.singleShot(8000, lambda: update_ui.suchen(self))
 
     # --- Aufbau ---
     def _kopf(self) -> QWidget:
@@ -792,6 +793,10 @@ class Hauptfenster(QWidget):
             for k in self.stapel.widget(i).kacheln():
                 k.aufraeumen()
         self.quelle.beenden()
+        arbeit = getattr(self, "update_arbeit", None)       # eine laufende Update-Anfrage nicht mitten im Netz zerstören
+        if arbeit is not None and arbeit.isRunning() and not arbeit.wait(3000):
+            arbeit.terminate()
+            arbeit.wait(500)
         e.accept()
         QApplication.instance().quit()
 
