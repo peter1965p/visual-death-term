@@ -49,6 +49,43 @@ class Bildschirm(pyte.HistoryScreen):
         self.anwendungs_pfeile = False
         self.geklammert = False
         self.glocke = False
+        self.maus = set()          # eingeschaltete Maus-Meldungen (1000, 1002, 1003)
+        self.maus_sgr = False      # 1006: erweiterte Koordinaten
+        self.fokus_meldung = False  # 1004
+        self.alt = False           # Alternativbildschirm (1049/1047/47)
+        self._alt_sicherung = None
+
+    def _alt_ein(self):
+        if self.alt:
+            return
+        import copy
+        self._alt_sicherung = (copy.deepcopy(self.buffer), copy.copy(self.cursor), self.margins)
+        self.alt = True
+        self.erase_in_display(2)
+        self.cursor_position()
+
+    def _alt_aus(self):
+        if not self.alt:
+            return
+        buf, cur, rand = self._alt_sicherung
+        self.alt = False
+        self.buffer.clear()
+        self.buffer.update(buf)
+        self.cursor.x, self.cursor.y = cur.x, cur.y
+        self.cursor.attrs = cur.attrs
+        self.margins = rand
+        self._alt_sicherung = None
+        self.dirty = set(range(self.lines))
+
+    def index(self):
+        if self.alt:                      # im Alternativbildschirm gibt es keinen Verlauf
+            return pyte.Screen.index(self)
+        super().index()
+
+    def reverse_index(self):
+        if self.alt:
+            return pyte.Screen.reverse_index(self)
+        super().reverse_index()
 
     def set_title(self, param):
         self.titel = param
@@ -77,6 +114,16 @@ class Bildschirm(pyte.HistoryScreen):
                 self.anwendungs_pfeile = True
             if 2004 in modi:
                 self.geklammert = True
+            for m in (1000, 1002, 1003):
+                if m in modi:
+                    self.maus.add(m)
+            if 1006 in modi:
+                self.maus_sgr = True
+            if 1004 in modi:
+                self.fokus_meldung = True
+            if any(m in modi for m in (47, 1047, 1049)):
+                super().set_mode(*[m for m in modi if m not in (47, 1047, 1049)], **kw)
+                return self._alt_ein()
         super().set_mode(*modi, **kw)
 
     def reset_mode(self, *modi, **kw):
@@ -85,6 +132,16 @@ class Bildschirm(pyte.HistoryScreen):
                 self.anwendungs_pfeile = False
             if 2004 in modi:
                 self.geklammert = False
+            for m in (1000, 1002, 1003):
+                if m in modi:
+                    self.maus.discard(m)
+            if 1006 in modi:
+                self.maus_sgr = False
+            if 1004 in modi:
+                self.fokus_meldung = False
+            if any(m in modi for m in (47, 1047, 1049)):
+                super().reset_mode(*[m for m in modi if m not in (47, 1047, 1049)], **kw)
+                return self._alt_aus()
         super().reset_mode(*modi, **kw)
 
 
@@ -229,7 +286,7 @@ class Terminal(QWidget):
             self.leiste.setValue(oben)
         finally:
             self._leiste_sperre = False
-        sichtbar = oben + unten > 0
+        sichtbar = oben + unten > 0 and not self.screen.alt
         if sichtbar != self.leiste.isVisible():
             self.leiste.setVisible(sichtbar)
             self.leiste.raise_()
@@ -427,8 +484,27 @@ class Terminal(QWidget):
         schritte = int(self._rad / 120 * 3) if abs(self._rad) >= 40 else 0   # 3 Zeilen je Rastung, feine Räder sammeln
         if schritte:
             self._rad = 0
-            self.blaettern(schritte)
+            umschalt = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            if self.lebt and self.screen.maus and not umschalt:
+                self._rad_an_programm(schritte, e.position().toPoint())
+            elif self.lebt and self.screen.alt and not umschalt:
+                taste = b"\x1bOA" if self.screen.anwendungs_pfeile else b"\x1b[A"
+                if schritte < 0:
+                    taste = taste.replace(b"A", b"B")
+                self.schreiben(taste * abs(schritte))     # less, vim …: Rad = Pfeiltasten, wie in xterm/Konsole
+            elif not self.screen.alt:
+                self.blaettern(schritte)
         e.accept()
+
+    def _rad_an_programm(self, schritte: int, pos: QPoint):
+        """Mausrad als Maus-Meldung an das Programm (Claude Code, tmux, mc …); SGR (1006) oder altes X10-Format."""
+        zeile, spalte = self._zelle(pos)
+        knopf = 64 if schritte > 0 else 65
+        for _ in range(abs(schritte)):
+            if self.screen.maus_sgr:
+                self.schreiben(f"\x1b[<{knopf};{spalte + 1};{zeile + 1}M".encode())
+            else:
+                self.schreiben(b"\x1b[M" + bytes([32 + knopf, min(255, 32 + spalte + 1), min(255, 32 + zeile + 1)]))
 
     # --- Tastatur ---
     def event(self, e):
@@ -441,6 +517,10 @@ class Terminal(QWidget):
             return True
         if e.type() == QEvent.Type.FocusIn:
             self.aktiv_geworden.emit()
+            if self.lebt and self.screen.fokus_meldung:
+                self.schreiben(b"\x1b[I")
+        elif e.type() == QEvent.Type.FocusOut and self.lebt and self.screen.fokus_meldung:
+            self.schreiben(b"\x1b[O")
         return super().event(e)
 
     def keyPressEvent(self, e):

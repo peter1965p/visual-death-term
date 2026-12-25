@@ -544,3 +544,60 @@ class Verlauf(unittest.TestCase):
             self.assertEqual(self._sichtbar(t)[3:], unten[:-3])
         finally:
             self._ende(t)
+
+
+class Alternativbildschirm(unittest.TestCase):
+    def _sichtbar(self, t):
+        return " | ".join("".join(c.data for _, c in sorted(t.screen.buffer[y].items())).strip() for y in range(t.screen.lines))
+
+    def _rad(self, t, delta):
+        from PyQt6.QtCore import QPoint, QPointF
+        from PyQt6.QtGui import QWheelEvent
+        t.wheelEvent(QWheelEvent(QPointF(60, 40), QPointF(60, 40), QPoint(0, 0), QPoint(0, delta), Qt.MouseButton.NoButton,
+                                 Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+
+    def test_alternativbildschirm_stellt_den_alten_inhalt_wieder_her(self):
+        t = Terminal(["/bin/sh", "-c", r"printf 'haupttext\n'; sleep 0.6; printf '\033[?1049hALTTEXT'; sleep 0.8; printf '\033[?1049l'; sleep 30"])
+        t.resize(500, 300)
+        t.show()
+        warten(3, bis=lambda: "ALTTEXT" in self._sichtbar(t))
+        self.assertTrue(t.screen.alt)
+        self.assertNotIn("haupttext", self._sichtbar(t))
+        warten(3, bis=lambda: not t.screen.alt)
+        self.assertIn("haupttext", self._sichtbar(t))
+        self.assertNotIn("ALTTEXT", self._sichtbar(t))
+        t.close()
+        t.deleteLater()
+
+    def test_mausrad_geht_als_maus_meldung_an_das_programm(self):
+        skript = ("import os,sys,termios,tty;"
+                  "sys.stdout.write('\\x1b[?1049h\\x1b[?1000h\\x1b[?1006h');sys.stdout.flush();"
+                  "tty.setraw(0);d=os.read(0,32);sys.stdout.write('GOT'+repr(d));sys.stdout.flush();"
+                  "import time;time.sleep(30)")
+        t = Terminal(["python3", "-c", skript])
+        t.resize(700, 300)
+        t.show()
+        warten(3, bis=lambda: t.screen.maus and t.screen.maus_sgr)
+        self.assertEqual(t.screen.maus, {1000})
+        self.assertTrue(t.screen.maus_sgr)
+        self._rad(t, 120)
+        warten(3, bis=lambda: "GOT" in self._sichtbar(t))
+        self.assertIn("[<64;", self._sichtbar(t).replace("\\x1b", ""))
+        self.assertFalse(t.leiste.isVisible())
+        t.close()
+        t.deleteLater()
+
+    def test_alternativbildschirm_ohne_maus_macht_aus_dem_rad_pfeiltasten(self):
+        skript = ("import os,sys,tty;"
+                  "sys.stdout.write('\\x1b[?1049h');sys.stdout.flush();"
+                  "tty.setraw(0);d=os.read(0,32);sys.stdout.write('GOT'+repr(d));sys.stdout.flush();"
+                  "import time;time.sleep(30)")
+        t = Terminal(["python3", "-c", skript])
+        t.resize(700, 300)
+        t.show()
+        warten(3, bis=lambda: t.screen.alt)
+        self._rad(t, -120)
+        warten(3, bis=lambda: "GOT" in self._sichtbar(t))
+        self.assertIn("[B[B[B", self._sichtbar(t).replace("\\x1b", ""))
+        t.close()
+        t.deleteLater()
