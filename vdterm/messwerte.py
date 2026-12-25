@@ -58,7 +58,10 @@ class Quelle(QObject):
         self.letzte_sys: dict = {}
         self._cpu_alt = None
         self._netz_alt = None
-        self.cpu_verlauf: deque = deque(maxlen=60)
+        self._platten, self._platten_zeit = [], 0.0
+        self._proz_alt, self._proz_zeit, self._top = {}, 0.0, []
+        self._modell = cpu_modell()
+        self.cpu_verlauf: deque = deque(maxlen=120)
         self._arbeit = None
         self._aus = False
         self.grenzen = grenzen_laden()
@@ -83,6 +86,7 @@ class Quelle(QObject):
         if cpu is not None:
             self.cpu_verlauf.append(cpu)
         ram, swap = self._speicher()
+        voll = self._speicher_voll()
         try:
             platte = shutil.disk_usage(Path.home())
             platte_pct = platte.used / platte.total
@@ -92,8 +96,17 @@ class Quelle(QObject):
             last = os.getloadavg()[0]
         except OSError:
             last = 0.0
+        jetzt = time.time()
+        if jetzt - self._proz_zeit >= 3:
+            neu = prozess_ticks()
+            self._top = top_prozesse(neu, self._proz_alt, jetzt - self._proz_zeit)
+            self._proz_alt, self._proz_zeit = neu, jetzt
+        if jetzt - self._platten_zeit > 10:
+            self._platten, self._platten_zeit = platten(), jetzt
         self.letzte_sys = {"cpu": cpu or 0.0, "ram": ram, "swap": swap, "platte": platte_pct, "last": last, "kerne": os.cpu_count() or 1,
-                           "verlauf": list(self.cpu_verlauf), "netz": self._netz(), "laufzeit": self._laufzeit()}
+                           "verlauf": list(self.cpu_verlauf), "netz": self._netz(), "laufzeit": self._laufzeit(),
+                           "ram_gb": voll[0], "swap_gb": voll[1], "platten": self._platten, "temps": temperaturen(), "luefter": luefter(),
+                           "modell": self._modell, "top": self._top}
         self.system.emit(self.letzte_sys)
 
     def _cpu(self):
@@ -118,6 +131,19 @@ class Quelle(QObject):
             return 0.0, 0.0
         ram = 1 - werte.get("MemAvailable", 0) / werte["MemTotal"] if werte.get("MemTotal") else 0.0
         swap = 1 - werte.get("SwapFree", 0) / werte["SwapTotal"] if werte.get("SwapTotal") else 0.0
+        return ram, swap
+
+    @staticmethod
+    def _speicher_voll():
+        w = {}
+        try:
+            for z in Path("/proc/meminfo").read_text().splitlines():
+                k, _, v = z.partition(":")
+                w[k] = int(v.split()[0]) * 1024
+        except (OSError, ValueError, IndexError):
+            return ((0, 0), (0, 0))
+        ram = (w.get("MemTotal", 0) - w.get("MemAvailable", 0), w.get("MemTotal", 0))
+        swap = (w.get("SwapTotal", 0) - w.get("SwapFree", 0), w.get("SwapTotal", 0))
         return ram, swap
 
     def _netz(self):
@@ -162,6 +188,113 @@ class Quelle(QObject):
         self._t2.stop()
         if self._arbeit:
             self._arbeit.wait(8000)
+
+
+HWMON = Path("/sys/class/hwmon")
+_NAMEN = {"k10temp": "CPU", "coretemp": "CPU", "zenpower": "CPU", "nvme": "NVMe", "amdgpu": "GPU", "radeon": "GPU", "nouveau": "GPU",
+          "acpitz": "Board", "iwlwifi_1": "WLAN", "pch_cannonlake": "Chipsatz", "pch_skylake": "Chipsatz"}
+_HAUPT = ("Tctl", "Package id 0", "Composite", "edge", "temp1")
+DATEISYSTEME = {"ext4", "ext3", "btrfs", "xfs", "vfat", "f2fs", "ntfs", "ntfs3", "exfat", "zfs", "fuseblk"}
+
+
+def _lesen(pfad: Path) -> str:
+    try:
+        return pfad.read_text().strip()
+    except OSError:
+        return ""
+
+
+def temperaturen(wurzel: Path = HWMON) -> list[tuple[str, float]]:
+    """Ein Hauptsensor je Gerät, z. B. [("CPU", 49.0), ("NVMe", 36.0), ("GPU", 49.0), ("Board", 30.0)]."""
+    aus, zaehler = [], {}
+    for h in sorted(wurzel.glob("hwmon*"), key=lambda p: int(p.name[5:] or 0) if p.name[5:].isdigit() else 0):
+        name = _lesen(h / "name")
+        sensoren = {}
+        for t in h.glob("temp*_input"):
+            roh = _lesen(t)
+            if roh.lstrip("-").isdigit():
+                sensoren[_lesen(Path(str(t)[:-6] + "_label")) or t.name[:-6]] = int(roh) / 1000
+        if not sensoren:
+            continue
+        wahl = next((k for k in _HAUPT if k in sensoren), next(iter(sensoren)))
+        titel = _NAMEN.get(name, name or h.name)
+        zaehler[titel] = zaehler.get(titel, 0) + 1
+        aus.append((titel if zaehler[titel] == 1 else f"{titel} {zaehler[titel]}", sensoren[wahl]))
+    return aus
+
+
+def luefter(wurzel: Path = HWMON) -> list[int]:
+    aus = []
+    for f in sorted(wurzel.glob("hwmon*/fan*_input")):
+        roh = _lesen(f)
+        if roh.isdigit() and int(roh) > 0:
+            aus.append(int(roh))
+    return aus
+
+
+def platten(mounts: Path = Path("/proc/mounts")) -> list[dict]:
+    """Eingehängte Datenträger, je Gerät ein Eintrag (bei btrfs-Unterlaufwerken der erste Einhängepunkt)."""
+    aus, gesehen = [], set()
+    for z in _lesen(mounts).splitlines():
+        t = z.split()
+        if len(t) < 3 or t[2] not in DATEISYSTEME or not t[0].startswith("/") or t[0] in gesehen:
+            continue
+        gesehen.add(t[0])
+        mp = t[1].replace("\\040", " ")
+        try:
+            v = os.statvfs(mp)
+        except OSError:
+            continue
+        gesamt = v.f_blocks * v.f_frsize
+        if gesamt <= 0:
+            continue
+        aus.append({"ort": mp, "gesamt": gesamt, "belegt": gesamt - v.f_bfree * v.f_frsize})
+    return aus
+
+
+SEITE = os.sysconf("SC_PAGE_SIZE")
+TAKT = os.sysconf("SC_CLK_TCK")
+
+
+def prozess_ticks(proc: Path = Path("/proc")) -> dict[int, tuple[str, int, int]]:
+    """pid → (Name, CPU-Ticks gesamt, Speicher in Byte)."""
+    aus = {}
+    for d in proc.iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            roh = (d / "stat").read_text()
+            name = roh[roh.index("(") + 1:roh.rindex(")")]
+            t = roh[roh.rindex(")") + 2:].split()
+            rss = int((d / "statm").read_text().split()[1]) * SEITE
+            aus[int(d.name)] = (name, int(t[11]) + int(t[12]), rss)
+        except (OSError, ValueError, IndexError):
+            continue
+    return aus
+
+
+def top_prozesse(neu: dict, alt: dict, dt: float, anzahl: int = 5) -> list[tuple[str, float, int]]:
+    """Die Prozesse mit der meisten CPU-Zeit seit der letzten Messung: (Name, % eines Kerns, Speicher)."""
+    if dt <= 0:
+        return []
+    zeilen = []
+    for pid, (name, ticks, rss) in neu.items():
+        if pid in alt:
+            zeilen.append((name, (ticks - alt[pid][1]) / TAKT / dt * 100, rss))
+    zeilen.sort(key=lambda z: (z[1], z[2]), reverse=True)
+    return zeilen[:anzahl]
+
+
+def cpu_modell() -> str:
+    for z in _lesen(Path("/proc/cpuinfo")).splitlines():
+        if z.startswith("model name"):
+            return " ".join(z.split(":", 1)[1].split()).replace("(R)", "").replace("(TM)", "").replace(" Processor", "")
+    return ""
+
+
+def groesse(b: float) -> str:
+    gb = b / 1024 ** 3
+    return f"{gb / 1024:.1f} TB".replace(".", ",") if gb >= 1000 else f"{gb:.0f} GB" if gb >= 100 else f"{gb:.1f} GB".replace(".", ",")
 
 
 def rate(b: float) -> str:

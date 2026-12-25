@@ -165,6 +165,44 @@ class Daten(unittest.TestCase):
         self.assertEqual(daten.vor(0), "")
 
 
+class Messwerte(unittest.TestCase):
+    def test_temperaturen_ein_hauptsensor_je_geraet(self):
+        from vdterm import messwerte
+        with tempfile.TemporaryDirectory() as d:
+            for i, (name, sensoren) in enumerate((("k10temp", {"temp1": ("Tctl", 49000)}), ("nvme", {"temp1": ("Composite", 36000), "temp2": ("Sensor 1", 99000)}),
+                                                  ("nvme", {"temp1": ("Composite", 40000)}), ("leer", {}))):
+                h = Path(d) / f"hwmon{i}"
+                h.mkdir()
+                (h / "name").write_text(name + "\n")
+                for t, (label, wert) in sensoren.items():
+                    (h / f"{t}_label").write_text(label + "\n")
+                    (h / f"{t}_input").write_text(f"{wert}\n")
+            (Path(d) / "hwmon0" / "fan1_input").write_text("1200\n")
+            self.assertEqual(messwerte.temperaturen(Path(d)), [("CPU", 49.0), ("NVMe", 36.0), ("NVMe 2", 40.0)])
+            self.assertEqual(messwerte.luefter(Path(d)), [1200])
+
+    def test_platten_ein_eintrag_je_geraet_und_groessenformat(self):
+        from vdterm import messwerte
+        with tempfile.TemporaryDirectory() as d:
+            m = Path(d) / "mounts"
+            m.write_text(f"/dev/a {d} btrfs rw 0 0\n/dev/a {d}/unter btrfs rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/b /gibtsnicht ext4 rw 0 0\n")
+            p = messwerte.platten(m)
+            self.assertEqual([x["ort"] for x in p], [d])
+            self.assertGreater(p[0]["gesamt"], 0)
+        self.assertEqual(messwerte.groesse(236 * 1024 ** 3), "236 GB")
+        self.assertEqual(messwerte.groesse(2 * 1024 ** 4), "2,0 TB")
+        self.assertEqual(messwerte.groesse(1.5 * 1024 ** 3), "1,5 GB")
+
+    def test_top_prozesse(self):
+        from vdterm import messwerte
+        alt = {1: ("a", 100, 10), 2: ("b", 100, 20)}
+        neu = {1: ("a", 100 + messwerte.TAKT * 2, 10), 2: ("b", 100, 20), 3: ("neu", 5, 1)}
+        top = messwerte.top_prozesse(neu, alt, 4.0)
+        self.assertEqual(top[0][0], "a")
+        self.assertAlmostEqual(top[0][1], 50.0)
+        self.assertEqual(len(messwerte.prozess_ticks()) > 5, True)
+
+
 class Nutzung(unittest.TestCase):
     def zeile(self, wann, ein=10, aus=20, neu=100, lesen=1000, modell="claude-sonnet-5-5", rid="r"):
         from datetime import datetime, timezone
@@ -319,6 +357,19 @@ class Fenster(unittest.TestCase):
         warten(4, lambda: datei.exists() and "zeitprobe" in datei.read_text())
         e = [x for x in daten.verlauf([datei]) if x["befehl"] == "echo zeitprobe"]
         self.assertTrue(e and e[0]["zeit"] > 1_700_000_000, e)
+        w.beenden_bestaetigt = True
+        w.close()
+
+    def test_monitor_zeichnet_mit_echten_werten_in_allen_groessen(self):
+        from vdterm.fenster import Hauptfenster
+        w = Hauptfenster(ordner=tempfile.gettempdir())
+        w.show()
+        monitor = w.aktuelle_seite().kacheln()[1].inhalt
+        warten(6, lambda: monitor.sys and (monitor.ki or not monitor.quelle.ki_da))
+        for breite, hoehe in ((1900, 1040), (1100, 700), (700, 480), (420, 300)):
+            w.resize(breite, hoehe)
+            warten(0.3)
+            self.assertFalse(w.grab().isNull())     # ein Fehler im Zeichnen würde das ganze Programm beenden
         w.beenden_bestaetigt = True
         w.close()
 

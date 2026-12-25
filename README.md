@@ -5,7 +5,7 @@ Das Terminal der Visual-Death-Familie: **Reiter, Kacheln, Befehlspalette und ein
 - **Reiter** für mehrere Terminals, jeder Reiter mit eigenen **Kacheln** (nach rechts oder unten teilen, beliebig verschachtelt).
 - **Befehlspalette** (Strg K, solange nur die Shell im Vordergrund ist; sonst Strg ⇧ K oder Klick auf die Suchleiste): schwebende Suche über Verlauf, SSH-Hosts und Aktionen. ↵ fügt ein, Strg ↵ führt aus.
 - **Host-Dock** unten: Klick öffnet `ssh <host>` in einem neuen Reiter. Hosts kommen aus `~/.ssh/config`; eigene Hosts über „+ Host“. Ist die AWS-CLI eingerichtet, gibt es zusätzlich `aws`: ein lokaler Reiter mit Profil und Region aus `~/.aws/config` (Zugangsdaten werden nie gelesen).
-- **Monitor-Kachel:** Systemmonitor (CPU, RAM, Platte, Netz). Ist **Claude Code** auf dem Rechner, wird daraus der KI-Monitor mit Modell, Sitzungsdauer, Token heute, 5-Stunden-Fenster, Woche, Kontextfüllung und Token pro Stunde.
+- **Monitor-Kachel:** Systemmonitor mit CPU-Verlauf, RAM/Swap, Netz, Top-Prozessen, Temperaturen (CPU, NVMe, GPU, Board …), Platten und Lüftern. Ist **Claude Code** auf dem Rechner, steht darüber die KI-Nutzung mit Modell, Sitzungsdauer, Token heute, 5-Stunden-Fenster, Woche, Kontextfüllung und Token pro Stunde.
 - Echte **bash** als Standard (kein fish), 24-Bit-Farben, Verlauf, Auswahl mit der Maus, geklammertes Einfügen, Suche (Strg ⇧ F), Zoom (Strg +/−/Mausrad).
 - Beim Schließen wird gefragt, wenn noch Programme laufen. Selbst-Update über GitHub-Releases.
 
