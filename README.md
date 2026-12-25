@@ -3,7 +3,7 @@
 Das Terminal der Visual-Death-Familie: **Reiter, Kacheln, Befehlspalette und ein KI-Monitor** in einem dunklen Blau-Orange-Look.
 
 - **Reiter** für mehrere Terminals, jeder Reiter mit eigenen **Kacheln** (nach rechts oder unten teilen, beliebig verschachtelt).
-- **Befehlspalette** (Strg ⇧ K): schwebende Suche über Verlauf, SSH-Hosts und Aktionen. ↵ fügt ein, Strg ↵ führt aus.
+- **Befehlspalette** (Strg K, solange nur die Shell im Vordergrund ist; sonst Strg ⇧ K oder Klick auf die Suchleiste): schwebende Suche über Verlauf, SSH-Hosts und Aktionen. ↵ fügt ein, Strg ↵ führt aus.
 - **Host-Dock** unten: Klick öffnet `ssh <host>` in einem neuen Reiter. Hosts kommen aus `~/.ssh/config`; eigene Hosts über „+ Host“. Ist die AWS-CLI eingerichtet, gibt es zusätzlich `aws`: ein lokaler Reiter mit Profil und Region aus `~/.aws/config` (Zugangsdaten werden nie gelesen).
 - **Monitor-Kachel:** Systemmonitor (CPU, RAM, Platte, Netz). Ist **Claude Code** auf dem Rechner, wird daraus der KI-Monitor mit Modell, Sitzungsdauer, Token heute, 5-Stunden-Fenster, Woche, Kontextfüllung und Token pro Stunde.
 - Echte **bash** als Standard (kein fish), 24-Bit-Farben, Verlauf, Auswahl mit der Maus, geklammertes Einfügen, Suche (Strg ⇧ F), Zoom (Strg +/−/Mausrad).
@@ -26,7 +26,7 @@ Eine andere Shell nur ausdrücklich: `VDTERM_SHELL=/pfad/zur/shell`.
 | Strg ⇧ T | neuer Reiter |
 | Strg ⇧ D / Strg ⇧ E | Kachel nach rechts / nach unten teilen |
 | Strg ⇧ W | Kachel schließen |
-| Strg ⇧ K | Befehlspalette |
+| Strg K · Strg ⇧ K | Befehlspalette (Strg K nur im Leerlauf der Shell, in vim/claude … bleibt es beim Programm) |
 | Strg ⇧ F | Suchen |
 | Strg ⇧ C / V / A | kopieren / einfügen / alles auswählen |
 | Strg ⇧ ←→↑↓ | zwischen Kacheln wechseln |
@@ -35,7 +35,7 @@ Eine andere Shell nur ausdrücklich: `VDTERM_SHELL=/pfad/zur/shell`.
 | Shift Bild↑↓, Mausrad | im Verlauf blättern |
 | F11 | Vollbild |
 
-Strg K bleibt bewusst bei der Shell (readline: Zeile ab Cursor löschen).
+Läuft ein Programm im Vordergrund, geht Strg K an dieses Programm; Strg ⇧ K öffnet die Palette immer. Der Verlauf kommt aus der bash-Verlaufsdatei; neue Befehle bekommen Zeiten („vor 2 Min“).
 
 ## KI-Monitor – was die Zahlen bedeuten
 

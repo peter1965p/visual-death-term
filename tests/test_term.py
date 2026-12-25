@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ["HISTFILE"] = os.path.join(tempfile.mkdtemp(), "verlauf")   # Tests dürfen nie in die echte Verlaufsdatei schreiben
 from PyQt6.QtCore import Qt  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 
@@ -298,6 +299,26 @@ class Fenster(unittest.TestCase):
         ohne = [b.text() or b.toolTip() or b.objectName() for b in knoepfe if b.cursor().shape() != Qt.CursorShape.PointingHandCursor]
         self.assertEqual(ohne, [])
         self.assertTrue(all(t.cursor().shape() == Qt.CursorShape.PointingHandCursor for t in w.findChildren(QTabBar)))
+        w.beenden_bestaetigt = True
+        w.close()
+
+    def test_strg_k_oeffnet_die_palette_im_leerlauf_und_schreibt_zeiten_in_den_verlauf(self):
+        from PyQt6.QtTest import QTest
+        from vdterm.fenster import Hauptfenster
+        w = Hauptfenster(ordner=tempfile.gettempdir())
+        w.show()
+        t = w.aktives_terminal()
+        t.setFocus()
+        warten(1.0)
+        QTest.keyClick(t, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
+        warten(0.3)
+        self.assertTrue(w.palette.isVisible())
+        w.palette.schliessen()
+        t.schreiben("echo zeitprobe\r")
+        datei = Path(os.environ["HISTFILE"])
+        warten(4, lambda: datei.exists() and "zeitprobe" in datei.read_text())
+        e = [x for x in daten.verlauf([datei]) if x["befehl"] == "echo zeitprobe"]
+        self.assertTrue(e and e[0]["zeit"] > 1_700_000_000, e)
         w.beenden_bestaetigt = True
         w.close()
 

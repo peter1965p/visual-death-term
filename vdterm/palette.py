@@ -122,13 +122,10 @@ class Palette(QWidget):
         woerter = text.lower().split()
         passt = lambda s: all(w in s.lower() for w in woerter)   # noqa: E731
         gruppen = []
-        v = [e for e in self.eintraege if passt(e["befehl"])][: 40 if woerter else 8]
+        v = [e for e in self.eintraege if passt(e["befehl"])][: 40 if woerter else 10]
         h = [x for x in self.hosts if passt(x["name"] + " " + x.get("adresse", ""))][:12]
         a = [x for x in self.aktionen if passt(x[0])]
-        if woerter:
-            gruppen = [("VERLAUF", v), ("HOSTS", h), ("AKTIONEN", a)]
-        else:
-            gruppen = [("HOSTS", h), ("VERLAUF", v), ("AKTIONEN", a)]
+        gruppen = [("VERLAUF", v), ("HOSTS", h), ("AKTIONEN", a)]
         self.liste.clear()
         erste = None
         for name, inhalt in gruppen:

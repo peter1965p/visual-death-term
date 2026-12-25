@@ -333,7 +333,7 @@ class Hauptfenster(QWidget):
         self.kopf_such.setMinimumWidth(320)
         self.kopf_such.setStyleSheet(f"QPushButton#knopf {{ text-align:left; color:{f.GEDAEMPFT}; background:#0b0d12; }}")
         self.kopf_such.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        hinweis = QLabel("Strg ⇧ K")
+        hinweis = QLabel("Strg K")
         hinweis.setStyleSheet(f"color:{f.GEDAEMPFT}; font-family:'DejaVu Sans Mono'; font-size:11px;")
         hinweis.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         sz = QHBoxLayout(self.kopf_such)
@@ -452,6 +452,7 @@ class Hauptfenster(QWidget):
         k.vorsatz = vorsatz
         t.titel_geaendert.connect(lambda _t, k=k: self._kachel_titel(k))
         t.glocke.connect(lambda k=k: self._glocke(k))
+        t.palette_gewuenscht.connect(self.palette_oeffnen)
         return k
 
     def aktuelle_seite(self) -> Seite | None:

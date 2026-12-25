@@ -125,6 +125,7 @@ class Terminal(QWidget):
     glocke = pyqtSignal()
     aktiv_geworden = pyqtSignal()
     kontextmenue = pyqtSignal(object)   # QMenu, in das das Hauptfenster seine Einträge setzen kann
+    palette_gewuenscht = pyqtSignal()   # Strg K im Leerlauf der Shell
 
     def __init__(self, befehl: list[str] | None = None, ordner: str | None = None, eltern=None, verlauf: int = 10000, umgebung: dict | None = None):
         super().__init__(eltern)
@@ -199,6 +200,7 @@ class Terminal(QWidget):
             os.environ.update({"TERM": "xterm-256color", "COLORTERM": "truecolor", "VDTERM": "1", "SHELL": standard_shell(), **(umgebung or {})})
             os.environ.pop("QT_QPA_PLATFORM", None)
             # bash schreibt den Verlauf sofort mit, damit die Befehlspalette auch Befehle der laufenden Sitzung kennt
+            os.environ.setdefault("HISTTIMEFORMAT", "%d.%m. %H:%M  ")     # damit der Verlauf Zeiten kennt („vor 2 Min“)
             os.environ["PROMPT_COMMAND"] = "history -a" + (";" + os.environ["PROMPT_COMMAND"] if os.environ.get("PROMPT_COMMAND") else "")
             cmd = befehl or [standard_shell()]
             try:
@@ -405,6 +407,8 @@ class Terminal(QWidget):
         if m & Qt.KeyboardModifier.ShiftModifier and k in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
             (self.screen.prev_page if k == Qt.Key.Key_PageUp else self.screen.next_page)()
             return self.update()
+        if k == Qt.Key.Key_K and m == Qt.KeyboardModifier.ControlModifier and not self.vordergrund_programm():
+            return self.palette_gewuenscht.emit()      # Strg K öffnet die Palette, solange nur die Shell dran ist (in vim, claude … bleibt es beim Programm)
         b = taste_zu_bytes(k, m, e.text(), self.screen.anwendungs_pfeile)
         if b is not None:
             self.auswahl = None
