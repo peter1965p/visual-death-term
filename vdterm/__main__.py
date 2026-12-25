@@ -24,12 +24,17 @@ def main() -> int:
         elif a in ("-e", "--") and args:
             befehl, args = args, []
         elif a.startswith("-"):
-            print(f"Unbekannte Option: {a}", file=sys.stderr)
-            return 2
+            # andere Programme rufen „ein Terminal“ mit allerlei Optionen auf (--hold, -T Titel …): nie daran scheitern
+            if a in ("-T", "-t", "--title", "-name", "--name", "-class", "--class", "--profile") and args:
+                args.pop(0)
         elif os.path.isdir(a):
             ordner = a
     if ordner and not os.path.isdir(ordner):
         ordner = None
+    if not ordner:   # Aufrufe wie „Terminal hier öffnen“ setzen den Arbeitsordner; aus dem Menü startet es im Programmordner
+        cwd, programm = os.getcwd(), os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if cwd != "/" and not (cwd + "/").startswith(programm + "/"):
+            ordner = cwd
     from PyQt6.QtWidgets import QApplication
     from .fenster import Hauptfenster
     from . import VERSION  # noqa: F401

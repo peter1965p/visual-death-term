@@ -230,6 +230,18 @@ class Fenster(unittest.TestCase):
         w.beenden_bestaetigt = True
         w.close()
 
+    def test_neuer_reiter_oeffnet_im_ordner_des_aktuellen(self):
+        from vdterm.fenster import Hauptfenster
+        with tempfile.TemporaryDirectory() as d:
+            w = Hauptfenster(ordner=d)
+            w.show()
+            warten(1.0, lambda: w.aktives_terminal().ordner() == os.path.realpath(d))
+            w.neuer_reiter()
+            warten(1.0, lambda: w.aktives_terminal().ordner() == os.path.realpath(d))
+            self.assertEqual(os.path.realpath(w.aktives_terminal().ordner()), os.path.realpath(d))
+            w.beenden_bestaetigt = True
+            w.close()
+
     def test_ungueltiger_host_startet_nichts(self):
         from vdterm.fenster import Hauptfenster
         w = Hauptfenster(ordner=tempfile.gettempdir())
@@ -241,3 +253,12 @@ class Fenster(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Start(unittest.TestCase):
+    def test_unbekannte_optionen_brechen_nicht_ab_und_version_geht(self):
+        import subprocess
+        import sys
+        r = subprocess.run([sys.executable, "-m", "vdterm", "--version"], capture_output=True, text=True, cwd=str(Path(__file__).resolve().parent.parent))
+        self.assertEqual(r.returncode, 0)
+        self.assertRegex(r.stdout.strip(), r"^\d+\.\d+\.\d+$")

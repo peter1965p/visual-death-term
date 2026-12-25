@@ -453,6 +453,8 @@ class Hauptfenster(QWidget):
         return self.stapel.currentWidget()
 
     def neuer_reiter(self, layout: str = "1", befehl=None, ordner=None, name: str = ""):
+        if ordner is None and befehl is None and self.aktives_terminal():
+            ordner = self.aktives_terminal().ordner() or None      # neuer Reiter öffnet im Ordner des aktuellen
         seite = Seite(self)
         spec = LAYOUTS[layout]
         erste = [True]
