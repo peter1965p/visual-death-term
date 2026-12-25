@@ -216,7 +216,10 @@ class Dock(QWidget):
             b.setFixedHeight(30)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setToolTip("Neuer lokaler Reiter" if not h["ziel"] else f"ssh {h['ziel']}" + (f"  ({h['adresse']})" if h.get("adresse") else ""))
+            if h.get("art") == "aws":
+                b.setToolTip(f"Neuer Reiter mit AWS-CLI bereit ({h['adresse']})")
+            else:
+                b.setToolTip("Neuer lokaler Reiter" if not h["ziel"] else f"ssh {h['ziel']}" + (f"  ({h['adresse']})" if h.get("adresse") else ""))
             b.clicked.connect(lambda _=False, h=h: self.fenster.host_reiter(h))
             if h["name"] in eigene:
                 b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -437,14 +440,15 @@ class Hauptfenster(QWidget):
             k(f"Alt+{i}", lambda i=i: self.reiter.setCurrentIndex(i - 1) if i - 1 < self.reiter.count() else None)
 
     # --- Reiter, Kacheln ---
-    def neue_kachel(self, art: str, befehl=None, ordner=None, name: str = "") -> Kachel:
+    def neue_kachel(self, art: str, befehl=None, ordner=None, name: str = "", umgebung=None, vorsatz: str = "ssh ") -> Kachel:
         if art == "M":
             mon = Monitor(self.quelle)
             k = Kachel(mon, mon.titel() + f"  ·  {daten.rechnername()}", "NEU")
             return k
-        t = Terminal(befehl, ordner or self.ordner_start)
+        t = Terminal(befehl, ordner or self.ordner_start, umgebung=umgebung)
         k = Kachel(t, name or "Shell")
         k.feststehender_name = name
+        k.vorsatz = vorsatz
         t.titel_geaendert.connect(lambda _t, k=k: self._kachel_titel(k))
         t.glocke.connect(lambda k=k: self._glocke(k))
         return k
@@ -452,7 +456,7 @@ class Hauptfenster(QWidget):
     def aktuelle_seite(self) -> Seite | None:
         return self.stapel.currentWidget()
 
-    def neuer_reiter(self, layout: str = "1", befehl=None, ordner=None, name: str = ""):
+    def neuer_reiter(self, layout: str = "1", befehl=None, ordner=None, name: str = "", umgebung=None, vorsatz: str = "ssh "):
         if ordner is None and befehl is None and self.aktives_terminal():
             ordner = self.aktives_terminal().ordner() or None      # neuer Reiter öffnet im Ordner des aktuellen
         seite = Seite(self)
@@ -463,14 +467,15 @@ class Hauptfenster(QWidget):
         def fabrik(art):
             if art == "S" and erste[0]:
                 erste[0] = False
-                return orig("S", befehl, ordner, name)
-            return orig(art, ordner=ordner) if art == "S" else orig(art)
+                return orig("S", befehl, ordner, name, umgebung, vorsatz)
+            return orig(art, ordner=ordner, umgebung=umgebung, vorsatz=vorsatz) if art == "S" else orig(art)
         self.neue_kachel = fabrik
         try:
             seite.aufbauen(spec)
         finally:
             del self.neue_kachel
         seite.name = name
+        seite.untertitel = vorsatz.strip() or "AWS"
         self.stapel.addWidget(seite)
         i = self.reiter.addTab(name or "Shell")
         self.reiter.setTabData(i, seite)
@@ -480,6 +485,8 @@ class Hauptfenster(QWidget):
         return seite
 
     def host_reiter(self, h: dict):
+        if h.get("art") == "aws":
+            return self.neuer_reiter(name=h["name"], umgebung=h.get("umgebung"), vorsatz="")
         if not h.get("ziel"):
             return self.neuer_reiter()
         if not daten.ziel_gueltig(h["ziel"]):
@@ -531,7 +538,8 @@ class Hauptfenster(QWidget):
             return
         t = kachel.terminal()
         ordner = t.ordner() if t else None
-        s.teilen(kachel, richtung, self.neue_kachel("S", ordner=ordner or None))
+        umgebung = t._start[2] if t else None      # AWS-Kacheln geben ihre Umgebung weiter (bei ssh ist sie leer)
+        s.teilen(kachel, richtung, self.neue_kachel("S", ordner=ordner or None, umgebung=umgebung))
 
     def monitor_dazu(self):
         s = self.aktuelle_seite()
@@ -583,7 +591,7 @@ class Hauptfenster(QWidget):
             return
         if k.feststehender_name:
             prog = t.vordergrund_programm()
-            k.titel_setzen(f"ssh {k.feststehender_name}" + (f" — {prog}" if prog and prog != "ssh" else ""))
+            k.titel_setzen(f"{getattr(k, 'vorsatz', 'ssh ')}{k.feststehender_name}" + (f" — {prog}" if prog and prog != "ssh" else ""))
             return
         prog = t.vordergrund_programm() or Path(standard_shell()).name
         ordner = kurzer_pfad(t.ordner()) if t.ordner() else ""
@@ -620,7 +628,7 @@ class Hauptfenster(QWidget):
             t = k.terminal() if k else None
             name = getattr(s, "name", "")
             if name:
-                titel = f"{name}  ›  ssh"
+                titel = f"{name}  ›  {getattr(s, 'untertitel', 'ssh')}"
             elif t and t.ordner():
                 titel = f"{daten.rechnername()}  ›  {Path(t.ordner()).name or '/'}"
             else:

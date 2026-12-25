@@ -133,6 +133,20 @@ class Daten(unittest.TestCase):
             daten.host_entfernen("pbx")
             self.assertEqual(daten.eigene_hosts(), [])
 
+    def test_aws_eintrag_liest_nur_profil_und_region(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d) / "config"
+            c.write_text("[default]\nregion = us-east-1\n[profile claude-admin]\nregion = eu-central-1\nsso_start_url = https://x\n[profile andere]\n")
+            e = daten.aws_eintrag(c, vorhanden=True)
+            self.assertEqual(e["name"], "aws")
+            self.assertEqual(e["umgebung"]["AWS_PROFILE"], "claude-admin")
+            self.assertEqual(e["umgebung"]["AWS_DEFAULT_REGION"], "eu-central-1")
+            self.assertNotIn("sso", str(e))
+            c.write_text("[default]\n")
+            self.assertEqual(daten.aws_eintrag(c, vorhanden=True)["umgebung"]["AWS_PROFILE"], "default")
+            self.assertIsNone(daten.aws_eintrag(c, vorhanden=False))
+            self.assertIsNone(daten.aws_eintrag(Path(d) / "gibtsnicht", vorhanden=True))
+
     def test_vor(self):
         self.assertEqual(daten.vor(1000, 1090), "vor 1 Min")
         self.assertEqual(daten.vor(0), "")
@@ -241,6 +255,25 @@ class Fenster(unittest.TestCase):
             self.assertEqual(os.path.realpath(w.aktives_terminal().ordner()), os.path.realpath(d))
             w.beenden_bestaetigt = True
             w.close()
+
+    def test_aws_reiter_hat_profil_in_der_umgebung_und_gibt_sie_beim_teilen_weiter(self):
+        from vdterm.fenster import Hauptfenster
+        w = Hauptfenster(ordner=tempfile.gettempdir())
+        w.show()
+        w.host_reiter({"name": "aws", "ziel": "", "art": "aws", "umgebung": {"AWS_PROFILE": "testprofil", "AWS_DEFAULT_REGION": "eu-central-1"}, "adresse": "x"})
+        s = w.aktuelle_seite()
+        t = s.terminals()[0]
+        t.schreiben("echo P=$AWS_PROFILE R=$AWS_DEFAULT_REGION\r")
+        warten(3, lambda: any(z.startswith("P=testprofil") for z in t.screen.display))
+        self.assertTrue(any(z.startswith("P=testprofil R=eu-central-1") for z in t.screen.display))
+        w.teilen_aktive(Qt.Orientation.Horizontal)
+        t2 = s.aktive.terminal()
+        t2.schreiben("echo Q=$AWS_PROFILE\r")
+        warten(3, lambda: any(z.startswith("Q=testprofil") for z in t2.screen.display))
+        self.assertTrue(any(z.startswith("Q=testprofil") for z in t2.screen.display))
+        self.assertEqual(w.windowTitle().split(" — ")[0], "aws  ›  AWS")
+        w.beenden_bestaetigt = True
+        w.close()
 
     def test_ungueltiger_host_startet_nichts(self):
         from vdterm.fenster import Hauptfenster

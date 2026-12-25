@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import socket
 import time
 from pathlib import Path
@@ -64,12 +65,47 @@ def ziel_gueltig(ziel: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.\-@:\[\]]{0,200}", ziel))
 
 
+def aws_eintrag(config: Path | None = None, vorhanden: bool | None = None) -> dict | None:
+    """Dock-Eintrag „aws“: lokaler Reiter, in dem die AWS-CLI mit Profil und Region bereitsteht (nur wenn aws installiert und eingerichtet ist).
+    Gelesen wird nur ~/.aws/config (Profilnamen, Region) – nie die Zugangsdaten."""
+    if vorhanden is None:
+        vorhanden = shutil.which("aws") is not None
+    config = config or Path.home() / ".aws/config"
+    if not vorhanden:
+        return None
+    try:
+        text = config.read_text(errors="replace")
+    except OSError:
+        return None
+    profile: dict[str, str] = {}
+    aktuell = None
+    for z in text.splitlines():
+        z = z.split("#", 1)[0].strip()
+        m = re.fullmatch(r"\[(?:profile\s+)?([A-Za-z0-9_.\-]+)\]", z)
+        if m:
+            aktuell = m.group(1)
+            profile.setdefault(aktuell, "")
+        elif aktuell and (m := re.fullmatch(r"region\s*=\s*([a-z0-9\-]+)", z)):
+            profile[aktuell] = m.group(1)
+    if not profile:
+        return None
+    name = "claude-admin" if "claude-admin" in profile else next(iter(profile))
+    umgebung = {"AWS_PROFILE": name, "AWS_PAGER": ""}
+    if profile[name]:
+        umgebung["AWS_DEFAULT_REGION"] = profile[name]
+    return {"name": "aws", "ziel": "", "art": "aws", "umgebung": umgebung,
+            "adresse": f"Profil {name}" + (f" · {profile[name]}" if profile[name] else "")}
+
+
 def alle_hosts() -> list[dict]:
     gesehen, aus = set(), []
     for h in eigene_hosts() + ssh_hosts():
         if h["name"] not in gesehen and ziel_gueltig(h["ziel"]):
             gesehen.add(h["name"])
             aus.append(h)
+    aws = aws_eintrag()
+    if aws and aws["name"] not in gesehen:
+        aus.append(aws)
     return aus
 
 
