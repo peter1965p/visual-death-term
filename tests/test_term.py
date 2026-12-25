@@ -287,6 +287,20 @@ class Fenster(unittest.TestCase):
         w.beenden_bestaetigt = True
         w.close()
 
+    def test_knoepfe_zeigen_die_hand(self):
+        from PyQt6.QtWidgets import QAbstractButton, QTabBar
+        from vdterm.fenster import Hauptfenster
+        w = Hauptfenster(ordner=tempfile.gettempdir())
+        w.show()
+        warten(0.4)
+        knoepfe = w.findChildren(QAbstractButton)
+        self.assertGreater(len(knoepfe), 15)
+        ohne = [b.text() or b.toolTip() or b.objectName() for b in knoepfe if b.cursor().shape() != Qt.CursorShape.PointingHandCursor]
+        self.assertEqual(ohne, [])
+        self.assertTrue(all(t.cursor().shape() == Qt.CursorShape.PointingHandCursor for t in w.findChildren(QTabBar)))
+        w.beenden_bestaetigt = True
+        w.close()
+
     def test_ungueltiger_host_startet_nichts(self):
         from vdterm.fenster import Hauptfenster
         w = Hauptfenster(ordner=tempfile.gettempdir())

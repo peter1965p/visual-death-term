@@ -83,6 +83,7 @@ class Palette(QWidget):
         self.liste.setItemDelegate(Zeilen(self.liste))
         self.liste.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.liste.setMouseTracking(True)
+        self.liste.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
         self.liste.itemClicked.connect(lambda i: self.waehlen(i, False))
         self.fuss = QLabel("↑ ↓ wählen   ↵ einfügen   Strg ↵ ausführen   Esc schließt", self.karte)
         self.fuss.setStyleSheet(f"color:{f.GEDAEMPFT}; font-size:11px;")

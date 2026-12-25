@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFormLayou
 from . import VERSION, daten
 from . import farben as f
 from . import messwerte, update_ui
-from .design import STIL, logo_bild, logo_zeichnen, symbol
+from .design import STIL, FensterKnopf, haende, logo_bild, logo_zeichnen, symbol
 from .emulator import Terminal, standard_shell
 from .kacheln import Kachel, Monitor
 from .palette import Palette
@@ -198,6 +198,7 @@ class Dock(QWidget):
             m.addAction(f"Neuer Reiter: {name}").triggered.connect(lambda _=False, k=k: fenster.neuer_reiter(layout=k))
         self.layout_knopf.setMenu(m)
         z.addWidget(self.layout_knopf)
+        haende(self)
         self.knoepfe: dict[str, QPushButton] = {}
         self.aktiv = ""
         self.neu_aufbauen()
@@ -235,6 +236,7 @@ class Dock(QWidget):
         plus.clicked.connect(self.fenster.host_hinzufuegen)
         self.reihe.addWidget(plus)
         self.reihe.addStretch(1)
+        haende(self.flaeche)
         self.markieren(self.aktiv or lokal)
 
     def _entfernen_menue(self, h, b, pos):
@@ -359,21 +361,16 @@ class Hauptfenster(QWidget):
         self.menue_knopf.setMenu(self._menue())
         z.addWidget(self.menue_knopf)
         if self.rahmenlos:
-            z.addSpacing(8)
+            z.addSpacing(6)
+            z.setSpacing(6)
             self.max_knopf = None
-            for art, ziel, name in (("min", self.showMinimized, "fensterknopf"), ("max", self.umschalten_max, "fensterknopf"), ("close", self.close, "schliessen")):
-                b = QToolButton()
-                b.setObjectName("fensterknopf")
-                if name == "schliessen":
-                    b.setObjectName("fensterknopf")
-                    b.setProperty("schliessen", True)
-                    b.setStyleSheet(f"QToolButton:hover {{ background:{f.ROT}; }}")
-                b.setIcon(symbol(art, f.TEXT, 16))
-                b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            for art, ziel in (("min", self.showMinimized), ("max", self.umschalten_max), ("close", self.close)):
+                b = FensterKnopf(art)
                 b.clicked.connect(ziel)
                 if art == "max":
                     self.max_knopf = b
                 z.addWidget(b)
+        haende(k)
         return k
 
     def _reiterleiste(self) -> QWidget:
@@ -398,6 +395,7 @@ class Hauptfenster(QWidget):
         plus.clicked.connect(lambda: self.neuer_reiter())
         z.addWidget(plus)
         z.addStretch(1)
+        haende(w)
         return w
 
     def _menue(self) -> QMenu:
@@ -744,8 +742,11 @@ class Hauptfenster(QWidget):
 
     def changeEvent(self, e):
         super().changeEvent(e)
+        for b in self.findChildren(FensterKnopf):
+            b.update()
         if self.rahmenlos and getattr(self, "max_knopf", None):
-            self.max_knopf.setIcon(symbol("restore" if self.isMaximized() else "max", f.TEXT, 16))
+            self.max_knopf.art = "restore" if self.isMaximized() else "max"
+            self.max_knopf.update()
             self.layout().setContentsMargins(*(0 if self.isMaximized() or self.isFullScreen() else RAND_FENSTER,) * 4)
 
     def paintEvent(self, e):

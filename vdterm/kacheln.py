@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit
 
 from . import farben as f
 from . import messwerte, nutzung
-from .design import symbol
+from .design import haende, symbol
 from .emulator import Terminal
 
 
@@ -50,6 +50,7 @@ class Suchleiste(QWidget):
         zu = QToolButton()
         zu.setObjectName("klein")
         zu.setIcon(symbol("close", f.GEDAEMPFT, 16))
+        zu.setCursor(Qt.CursorShape.PointingHandCursor)
         zu.clicked.connect(self.zumachen)
         z.addWidget(self.zeile, 1)
         z.addWidget(self.info)
@@ -297,6 +298,7 @@ class Kachel(QFrame):
             b.clicked.connect(ziel)
             kz.addWidget(b)
         z.addWidget(self.kopf)
+        haende(self.kopf)
         self.suche = None
         if isinstance(inhalt, Terminal):
             self.suche = Suchleiste(inhalt)

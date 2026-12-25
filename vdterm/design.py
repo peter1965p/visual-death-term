@@ -1,6 +1,7 @@
 """Gezeichnete Symbole, Logo und Stilvorlage."""
-from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF
+from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt6.QtGui import QBrush, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+from PyQt6.QtWidgets import QAbstractButton, QTabBar, QWidget
 
 from . import farben as f
 
@@ -97,6 +98,65 @@ def logo_bild(s: int = 256) -> QPixmap:
     return pm
 
 
+class FensterKnopf(QAbstractButton):
+    """Knopf der Fensterleiste im Stil der VisualDeath-Fensterdekoration: Kreis mit Ring (Schließen orange, sonst blau),
+    beim Überfahren gefüllt, bei inaktivem Fenster blass. Maße und Zeichnung stammen aus den SVGs der Dekoration."""
+
+    def __init__(self, art: str, eltern=None):
+        super().__init__(eltern)
+        self.art = art
+        self.setFixedSize(26, 26)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def sizeHint(self):
+        return QSize(26, 26)
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        aktiv = self.window().isActiveWindow() if self.window() else True
+        p.setOpacity(1.0 if aktiv else 0.45)
+        ring = QColor("#ff8a1f" if self.art == "close" else "#2f7df6")
+        fuell = QColor(ring)
+        fuell.setAlphaF(1.0 if self.isDown() else 0.85 if self.underMouse() else 0.0)
+        p.translate(4, 4)                                   # 18×18 im 26×26-Feld
+        p.setPen(QPen(ring, 1))
+        p.setBrush(fuell)
+        p.drawEllipse(QPointF(9, 9), 7.8, 7.8)
+        glyph = QColor("#ffffff" if (self.underMouse() or self.isDown()) else "#e6edf7")
+        p.setPen(QPen(glyph, 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.MiterJoin))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        if self.art == "close":
+            p.drawLine(QPointF(6, 6), QPointF(12, 12))
+            p.drawLine(QPointF(12, 6), QPointF(6, 12))
+        elif self.art == "max":
+            p.drawRect(QRectF(5.5, 5.5, 7, 7))
+        elif self.art == "min":
+            p.drawLine(QPointF(5.5, 11.5), QPointF(12.5, 11.5))
+        elif self.art == "restore":
+            w = QPainterPath()
+            w.addRect(QRectF(5.5, 7.5, 5, 5))
+            w.moveTo(7.5, 7.5)
+            w.lineTo(7.5, 5.5)
+            w.lineTo(12.5, 5.5)
+            w.lineTo(12.5, 10.5)
+            w.lineTo(10.5, 10.5)
+            p.drawPath(w)
+        p.end()
+
+
+def haende(wurzel: QWidget):
+    """Alle Knöpfe und Reiter zeigen die Hand (sonst bleibt unter Wayland der Textcursor vom Terminal hängen)."""
+    for w in wurzel.findChildren(QAbstractButton):
+        w.setCursor(Qt.CursorShape.PointingHandCursor)
+    for w in wurzel.findChildren(QTabBar):
+        w.setCursor(Qt.CursorShape.PointingHandCursor)
+    if isinstance(wurzel, (QAbstractButton, QTabBar)):
+        wurzel.setCursor(Qt.CursorShape.PointingHandCursor)
+
+
 STIL = f"""
 * {{ font-family: "Noto Sans", "DejaVu Sans", sans-serif; font-size: 13px; color: {f.TEXT}; }}
 QToolTip {{ background: {f.KOPF}; color: {f.TEXT}; border: 1px solid {f.RAND}; padding: 4px 8px; }}
@@ -109,6 +169,7 @@ QPushButton#knopf, QToolButton#knopf {{ background: #1d212b; border: 1px solid {
 QPushButton#knopf:hover, QToolButton#knopf:hover {{ border-color: {f.BLAU}; background: #1a2740; }}
 QPushButton#knopf:pressed, QToolButton#knopf:pressed {{ background: #14264a; }}
 QToolButton#rund {{ background: #1d212b; border: 1px solid {f.RAND}; border-radius: 17px; min-width: 34px; max-width: 34px; min-height: 32px; max-height: 32px; }}
+QToolButton#rund::menu-indicator {{ image: none; width: 0; }}
 QToolButton#rund:hover {{ border-color: {f.BLAU}; background: #1a2740; }}
 QToolButton#klein {{ background: transparent; border: none; border-radius: 6px; padding: 3px; }}
 QToolButton#klein:hover {{ background: #232838; }}
