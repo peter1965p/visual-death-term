@@ -53,5 +53,15 @@ class UpdateOhneApi(unittest.TestCase):
             update.urllib.request.build_opener = vorher
 
 
+class Paketverwaltet(unittest.TestCase):
+    def test_unter_usr_aktualisiert_pacman(self):
+        from pathlib import Path
+        from unittest import mock
+        with mock.patch.object(update, "ORT", Path("/usr/lib/visual-death-term")):
+            self.assertTrue(update.paketverwaltet())
+        with mock.patch.object(update, "ORT", Path("/home/peter/Programme/visual-death-term")):
+            self.assertFalse(update.paketverwaltet())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,10 @@ class _Arbeit(QThread):
 
 def suchen(fenster, laut: bool = False):
     """laut: von Hand ausgelöst, dann auch „ist aktuell“ und Fehler zeigen."""
+    if update.paketverwaltet():
+        if laut:
+            QMessageBox.information(fenster, "Update", "Dieses Programm wird von pacman verwaltet. Neue Versionen kommen mit: sudo pacman -Syu")
+        return
     if getattr(fenster, "update_arbeit", None) and fenster.update_arbeit.isRunning():
         return
 

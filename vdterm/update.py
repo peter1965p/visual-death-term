@@ -24,6 +24,11 @@ SUMMEN = "SHA256SUMS.txt"
 ORT = Path(__file__).resolve().parent.parent
 
 
+def paketverwaltet() -> bool:
+    """True, wenn das Programm aus einem Systempaket unter /usr läuft: dort aktualisiert pacman, das Programm überschreibt sich nie selbst."""
+    return str(ORT).startswith("/usr/")
+
+
 def nummer(text: str) -> tuple:
     return tuple(int(t) for t in "".join(c if c.isdigit() else " " for c in text).split())
 
