@@ -180,6 +180,12 @@ class Nutzung(unittest.TestCase):
     def test_ohne_eintraege(self):
         self.assertFalse(nutzung.auswerten([])["da"])
 
+    def test_modellname(self):
+        self.assertEqual(nutzung.modellname("claude-sonnet-5-5"), "Sonnet 5.5")
+        self.assertEqual(nutzung.modellname("claude-opus-4-1-20250805"), "Opus 4.1")
+        self.assertEqual(nutzung.modellname("claude-fable-5-2"), "Fable 5.2")
+        self.assertEqual(nutzung.modellname(""), "–")
+
     def test_kurz_und_dauer(self):
         self.assertEqual(nutzung.kurz(18_400_000), "18,4 Mio")
         self.assertEqual(nutzung.kurz(148_000), "148 k")

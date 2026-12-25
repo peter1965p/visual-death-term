@@ -144,3 +144,11 @@ def dauer(minuten: int) -> str:
 
 def uhrzeit(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%H:%M")
+
+
+def modellname(kennung: str) -> str:
+    """„claude-sonnet-5-5“ → „Sonnet 5.5“, „claude-opus-4-1-20250805“ → „Opus 4.1“."""
+    teile = [t for t in kennung.replace("claude-", "").split("-") if t and not (t.isdigit() and len(t) >= 6)]
+    namen = [t.capitalize() for t in teile if not t.isdigit()]
+    zahlen = [t for t in teile if t.isdigit()]
+    return " ".join(namen + [".".join(zahlen)] if zahlen else namen) or "–"

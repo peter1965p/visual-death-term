@@ -159,7 +159,7 @@ class Monitor(QWidget):
                 p.setPen(kopf)
                 p.drawText(QRectF(x, y, w - 40, 24), "Nutzung wird gelesen …")
             else:
-                spalten = [("Modell", k["modell"].replace("claude-", "").replace("-", " ").title() or "–", f.ORANGE),
+                spalten = [("Modell", nutzung.modellname(k["modell"]), f.ORANGE),
                            ("Sitzung", nutzung.dauer(k["sitzung_min"]) if k["sitzung_min"] else "–", f.TEXT),
                            ("Heute", nutzung.kurz(k["heute"]) + " Token", f.TEXT)]
                 breite = max(120, (w - 40) // 3)
@@ -234,7 +234,8 @@ class Monitor(QWidget):
                 klein.setPixelSize(10)
                 p.setFont(klein)
                 grenze = "eingestellte Obergrenzen" if self.quelle.grenzen else "Obergrenze = höchster bisheriger Wert"
-                p.drawText(QPointF(x, h - 12), f"Werte aus den lokalen Claude-Code-Sitzungen dieses Rechners  ·  Rechtsklick: Obergrenzen  ·  {grenze}")
+                fuss = f"Werte aus den lokalen Claude-Code-Sitzungen  ·  Rechtsklick: Obergrenzen  ·  {grenze}"
+                p.drawText(QPointF(x, h - 12), p.fontMetrics().elidedText(fuss, Qt.TextElideMode.ElideRight, w - 40))
             else:
                 for n, v, t in reihen:
                     self._balken(p, x, y, w - 40, v, n, t, f.ORANGE if v > .85 else f.BLAU2, links=90, rechts_b=90)
