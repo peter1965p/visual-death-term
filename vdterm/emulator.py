@@ -13,12 +13,19 @@ from pathlib import Path
 import pyte
 from PyQt6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, pyqtSignal, QSocketNotifier
 from PyQt6.QtGui import QClipboard, QColor, QFont, QFontDatabase, QFontMetrics, QGuiApplication, QPainter, QPen
-from PyQt6.QtWidgets import QApplication, QMenu, QWidget
+from PyQt6.QtWidgets import QApplication, QMenu, QScrollBar, QWidget
 
 from . import farben
 
 SCHRIFTEN = ["MesloLGS Nerd Font Mono", "MesloLGS NF", "MesloLGM Nerd Font Mono", "Hack Nerd Font Mono", "JetBrains Mono", "DejaVu Sans Mono", "Monospace"]
 RAND = 10   # Innenabstand in Pixeln
+LEISTE_B = 10   # Breite der Scrollleiste
+LEISTE_STIL = (
+    "QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }"
+    "QScrollBar::handle:vertical { background: #3a4152; border-radius: 3px; min-height: 36px; margin: 0 2px; }"
+    "QScrollBar::handle:vertical:hover, QScrollBar::handle:vertical:pressed { background: #ff9a2e; }"
+    "QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }"
+    "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
 
 TASTEN = {
     Qt.Key.Key_Home: (b"\x1b[H", b"\x1bOH"), Qt.Key.Key_End: (b"\x1b[F", b"\x1bOF"),
@@ -45,6 +52,21 @@ class Bildschirm(pyte.HistoryScreen):
 
     def set_title(self, param):
         self.titel = param
+
+    def blaettern(self, n: int):
+        """Um n Zeilen im Verlauf blättern (n > 0 nach oben, n < 0 nach unten); nutzt pyte, nur mit genauer Schrittweite."""
+        if n == 0:
+            return
+        alt = self.history.ratio
+        self.history = self.history._replace(ratio=(abs(n) - 0.5) / self.lines)
+        try:
+            (self.prev_page if n > 0 else self.next_page)()
+        finally:
+            self.history = self.history._replace(ratio=alt)
+
+    def verlauf_zeilen(self) -> tuple[int, int]:
+        """(Zeilen oberhalb des Bildes, Zeilen unterhalb des Bildes) im Verlauf."""
+        return len(self.history.top), len(self.history.bottom)
 
     def bell(self, *args):
         self.glocke = True
@@ -158,6 +180,13 @@ class Terminal(QWidget):
         self._blink.start(560)
         self._titel_alt = ""
         self._start = (befehl, ordner, umgebung)
+        self.leiste = QScrollBar(Qt.Orientation.Vertical, self)
+        self.leiste.setStyleSheet(LEISTE_STIL)
+        self.leiste.setCursor(Qt.CursorShape.ArrowCursor)
+        self.leiste.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.leiste.valueChanged.connect(self._leiste_bewegt)
+        self.leiste.hide()
+        self._leiste_sperre = False
         self.starten(befehl, ordner, umgebung)
 
     # --- Schrift, Größe ---
@@ -177,7 +206,7 @@ class Terminal(QWidget):
         self.update()
 
     def _angleichen(self, erzwingen=False):
-        spalten = max(10, (self.width() - 2 * RAND) // self.zelle_b)
+        spalten = max(10, (self.width() - 2 * RAND - LEISTE_B) // self.zelle_b)
         zeilen = max(3, (self.height() - 2 * RAND) // self.zelle_h)
         if erzwingen or (zeilen, spalten) != (self.screen.lines, self.screen.columns):
             self.screen.resize(zeilen, spalten)
@@ -185,7 +214,39 @@ class Terminal(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        self.leiste.setGeometry(self.width() - LEISTE_B - 2, 4, LEISTE_B, max(10, self.height() - 8))
         self._angleichen()
+        self._leiste_nachfuehren()
+
+    # --- Scrollleiste ---
+    def _leiste_nachfuehren(self):
+        oben, unten = self.screen.verlauf_zeilen()
+        self._leiste_sperre = True
+        try:
+            self.leiste.setRange(0, oben + unten)
+            self.leiste.setPageStep(self.screen.lines)
+            self.leiste.setSingleStep(1)
+            self.leiste.setValue(oben)
+        finally:
+            self._leiste_sperre = False
+        sichtbar = oben + unten > 0
+        if sichtbar != self.leiste.isVisible():
+            self.leiste.setVisible(sichtbar)
+            self.leiste.raise_()
+
+    def _leiste_bewegt(self, wert: int):
+        if self._leiste_sperre:
+            return
+        oben, _ = self.screen.verlauf_zeilen()
+        if wert != oben:
+            self.screen.blaettern(oben - wert)
+            self._leiste_nachfuehren()
+            self.update()
+
+    def blaettern(self, zeilen: int):
+        self.screen.blaettern(zeilen)
+        self._leiste_nachfuehren()
+        self.update()
 
     # --- Prozess ---
     def starten(self, befehl=None, ordner=None, umgebung=None):
@@ -356,16 +417,18 @@ class Terminal(QWidget):
         while h.position < h.size and guard < 500:
             self.screen.next_page()
             guard += 1
+        self._leiste_nachfuehren()
         self.update()
 
     def wheelEvent(self, e):
         if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             return self.zoom(1 if e.angleDelta().y() > 0 else -1)
-        if e.angleDelta().y() > 0:
-            self.screen.prev_page()
-        else:
-            self.screen.next_page()
-        self.update()
+        self._rad = getattr(self, "_rad", 0) + e.angleDelta().y()
+        schritte = int(self._rad / 120 * 3) if abs(self._rad) >= 40 else 0   # 3 Zeilen je Rastung, feine Räder sammeln
+        if schritte:
+            self._rad = 0
+            self.blaettern(schritte)
+        e.accept()
 
     # --- Tastatur ---
     def event(self, e):
@@ -405,8 +468,11 @@ class Terminal(QWidget):
             self.groesse = 12
             return self.zoom(0)
         if m & Qt.KeyboardModifier.ShiftModifier and k in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
-            (self.screen.prev_page if k == Qt.Key.Key_PageUp else self.screen.next_page)()
-            return self.update()
+            return self.blaettern((self.screen.lines - 1) * (1 if k == Qt.Key.Key_PageUp else -1))
+        if m & Qt.KeyboardModifier.ShiftModifier and k == Qt.Key.Key_End:
+            return self.zum_ende()
+        if m & Qt.KeyboardModifier.ShiftModifier and k == Qt.Key.Key_Home:
+            return self.blaettern(10 ** 6)
         if k == Qt.Key.Key_K and m == Qt.KeyboardModifier.ControlModifier and not self.vordergrund_programm():
             return self.palette_gewuenscht.emit()      # Strg K öffnet die Palette, solange nur die Shell dran ist (in vim, claude … bleibt es beim Programm)
         b = taste_zu_bytes(k, m, e.text(), self.screen.anwendungs_pfeile)
@@ -505,6 +571,7 @@ class Terminal(QWidget):
             self._timer.start(12)
 
     def _neu_zeichnen(self):
+        self._leiste_nachfuehren()
         self.update()
 
     def _cursor_rect(self) -> QRect:
@@ -569,5 +636,5 @@ class Terminal(QWidget):
             p.setFont(self.schrift)
             p.setPen(QColor(farben.GEDAEMPFT))
             hinweis = "▲ Verlauf – Eingabe springt nach unten"
-            p.drawText(self.width() - p.fontMetrics().horizontalAdvance(hinweis) - 14, 20, hinweis)
+            p.drawText(self.width() - p.fontMetrics().horizontalAdvance(hinweis) - 14 - LEISTE_B, 20, hinweis)
         p.end()

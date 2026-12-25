@@ -482,3 +482,65 @@ class Start(unittest.TestCase):
         r = subprocess.run([sys.executable, "-m", "vdterm", "--version"], capture_output=True, text=True, cwd=str(Path(__file__).resolve().parent.parent))
         self.assertEqual(r.returncode, 0)
         self.assertRegex(r.stdout.strip(), r"^\d+\.\d+\.\d+$")
+
+
+class Verlauf(unittest.TestCase):
+    def _terminal_mit_text(self, zeilen=200):
+        t = Terminal(["/bin/sh", "-c", f"i=0; while [ $i -lt {zeilen} ]; do echo zeile$i; i=$((i+1)); done; sleep 30"])
+        t.resize(700, 400)
+        t.show()
+        letzte = "zeile%d" % (zeilen - 1)
+        warten(5, bis=lambda: letzte in " ".join(self._sichtbar(t)))
+        warten(0.3)
+        return t
+
+    def _sichtbar(self, t):
+        return ["".join(c.data for _, c in sorted(t.screen.buffer[y].items())).strip() for y in range(t.screen.lines)]
+
+    def _ende(self, t):
+        t.close()
+        t.deleteLater()
+
+    def test_leiste_nur_mit_verlauf_und_blaettert_zeilenweise(self):
+        leer = Terminal(["/bin/sh", "-c", "echo hallo; sleep 30"])
+        leer.resize(700, 400)
+        leer.show()
+        warten(0.8)
+        self.assertFalse(leer.leiste.isVisible())                  # kein Verlauf, keine Leiste
+        self._ende(leer)
+        t = self._terminal_mit_text()
+        try:
+            self.assertTrue(t.leiste.isVisible())
+            self.assertEqual(t.leiste.value(), t.leiste.maximum() - len(t.screen.history.bottom))
+            unten = self._sichtbar(t)
+            t.blaettern(3)
+            self.assertEqual(self._sichtbar(t)[3:], unten[:-3])    # genau drei Zeilen
+            self.assertEqual(len(t.screen.history.bottom), 3)
+            t.blaettern(-3)
+            self.assertEqual(self._sichtbar(t), unten)
+        finally:
+            self._ende(t)
+
+    def test_leiste_ziehen_ganz_nach_oben_und_zum_ende(self):
+        t = self._terminal_mit_text()
+        try:
+            t.leiste.setValue(0)
+            self.assertIn("zeile0", self._sichtbar(t))
+            t.zum_ende()
+            self.assertEqual(t.leiste.value(), t.leiste.maximum())
+            self.assertIn("zeile199", " ".join(self._sichtbar(t)))
+        finally:
+            self._ende(t)
+
+    def test_mausrad_drei_zeilen_je_rastung(self):
+        from PyQt6.QtCore import QPoint, QPointF
+        from PyQt6.QtGui import QWheelEvent
+        t = self._terminal_mit_text()
+        try:
+            unten = self._sichtbar(t)
+            e = QWheelEvent(QPointF(50, 50), QPointF(50, 50), QPoint(0, 0), QPoint(0, 120), Qt.MouseButton.NoButton,
+                            Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+            t.wheelEvent(e)
+            self.assertEqual(self._sichtbar(t)[3:], unten[:-3])
+        finally:
+            self._ende(t)
