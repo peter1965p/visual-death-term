@@ -80,6 +80,18 @@ class Suchleiste(QWidget):
         super().keyPressEvent(e)
 
 
+def ampel(t: float) -> QColor:
+    """0 = rot (langsam/wenig) … 1 = grün (schnell/viel)."""
+    t = max(0.0, min(1.0, t))
+    return QColor.fromHsvF(t * 0.36, 0.85, 1.0)
+
+
+def upload_ampel(bytes_pro_s: float) -> QColor:
+    """Logarithmisch: ab 10 KB/s rot, ab 5 MB/s grün."""
+    import math
+    return ampel(math.log10(max(bytes_pro_s, 1.0) / 10240) / math.log10(512) if bytes_pro_s > 10240 else 0.0)
+
+
 class Monitor(QWidget):
     """Systemmonitor; mit Claude Code auf dem Rechner zusätzlich der KI-Monitor."""
     aktiviert = pyqtSignal()
@@ -205,8 +217,8 @@ class Monitor(QWidget):
                 fl.lineTo(punkte[-1].x(), unten)
                 fl.closeSubpath()
                 g = QLinearGradient(0, y + kopf_h, 0, y + h)
-                g.setColorAt(0, QColor(47, 125, 246, 120))
-                g.setColorAt(1, QColor(47, 125, 246, 10))
+                g.setColorAt(0, QColor(155, 107, 255, 120))
+                g.setColorAt(1, QColor(155, 107, 255, 10))
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(g)
                 p.drawPath(fl)
@@ -214,23 +226,25 @@ class Monitor(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPolyline(punkte)
 
-        linie(werte, f.BLAU2, 1.6, True)
+        linie(werte, f.VIOLETT, 1.6, True)
         spitze = 0.0
         if netz_verlauf:
             spitze = max([max(a, b) for a, b in netz_verlauf] + [10 * 1024.0])
             linie([a / spitze for a, _ in netz_verlauf], f.ORANGE, 1.2)
-            linie([b / spitze for _, b in netz_verlauf], "#cfe3ff", 1.2)
+            linie([b / spitze for _, b in netz_verlauf], f.SCHNELL, 1.3)
         # Kopfzeile: CPU, dazu Netz-Werte in den Farben der Linien
         p.setFont(self._schrift(12, True))
         p.setPen(QColor(f.TEXT))
         fm = p.fontMetrics()
-        text = f"CPU  {cpu_pct} %"
-        p.drawText(QPointF(x + 12, y + 20), text)
-        cx = x + 12 + fm.horizontalAdvance(text) + 18
+        p.drawText(QPointF(x + 12, y + 20), "CPU")
+        wert = f"{cpu_pct} %"
+        p.setPen(ampel(cpu_pct / 100))
+        p.drawText(QPointF(x + 12 + fm.horizontalAdvance("CPU  "), y + 20), wert)
+        cx = x + 12 + fm.horizontalAdvance("CPU  " + wert) + 18
         if netz_jetzt is not None and netz_verlauf:
-            for pfeil, wert, farbe in (("↓", netz_jetzt[0], f.ORANGE), ("↑", netz_jetzt[1], "#cfe3ff")):
-                p.setPen(QColor(farbe))
-                t = f"{pfeil} {messwerte.rate(wert)}"
+            for pfeil, wert_n, farbe in (("↓", netz_jetzt[0], QColor(f.ORANGE)), ("↑", netz_jetzt[1], upload_ampel(netz_jetzt[1]))):
+                p.setPen(farbe)
+                t = f"{pfeil} {messwerte.rate(wert_n)}"
                 if cx + fm.horizontalAdvance(t) > x + w - 12:
                     break
                 p.drawText(QPointF(cx, y + 20), t)
@@ -249,7 +263,7 @@ class Monitor(QWidget):
         n = 120
         dx = (w - 12) / (n - 1)
         spitze = max([max(a, b) for a, b in verlauf] + [10 * 1024.0])
-        for index, farbe in ((0, f.BLAU2), (1, f.ORANGE)):
+        for index, farbe in ((0, f.ORANGE), (1, f.SCHNELL)):
             if len(verlauf) < 2:
                 break
             punkte = [QPointF(x + 6 + (n - len(verlauf) + i) * dx, y + h - 6 - min(1.0, v[index] / spitze) * (h - 32)) for i, v in enumerate(verlauf)]
@@ -261,8 +275,8 @@ class Monitor(QWidget):
                 flaeche.lineTo(punkte[-1].x(), y + h - 6)
                 flaeche.closeSubpath()
                 g = QLinearGradient(0, y, 0, y + h)
-                g.setColorAt(0, QColor(90, 160, 230, 90))
-                g.setColorAt(1, QColor(90, 160, 230, 8))
+                g.setColorAt(0, QColor(255, 154, 46, 80))
+                g.setColorAt(1, QColor(255, 154, 46, 8))
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(g)
                 p.drawPath(flaeche)
