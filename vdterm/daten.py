@@ -97,15 +97,35 @@ def aws_eintrag(config: Path | None = None, vorhanden: bool | None = None) -> di
             "adresse": f"Profil {name}" + (f" · {profile[name]}" if profile[name] else "")}
 
 
+def konsole_url(region: str) -> str:
+    return f"https://{region}.console.aws.amazon.com/console/home?region={region}"
+
+
+def url_gueltig(url: str) -> bool:
+    """Nur https-Adressen der AWS-Konsole – ein Dock-Eintrag soll nie etwas anderes im Browser öffnen."""
+    return bool(re.fullmatch(r"https://[a-z0-9\-]+\.console\.aws\.amazon\.com/[A-Za-z0-9/_\-.?=&%]*", url))
+
+
+def aws_konsole_eintrag(config: Path | None = None, vorhanden: bool | None = None) -> dict | None:
+    """Dock-Eintrag „AWS Konsole“: öffnet die Weboberfläche der eingerichteten Region im Standardbrowser (Anmeldung dort wie immer)."""
+    aws = aws_eintrag(config, vorhanden)
+    if not aws:
+        return None
+    region = aws["umgebung"].get("AWS_DEFAULT_REGION") or "eu-central-1"
+    if not re.fullmatch(r"[a-z]{2}-[a-z]+-\d", region):
+        region = "eu-central-1"
+    return {"name": "AWS Konsole", "ziel": "", "art": "link", "url": konsole_url(region), "adresse": f"Weboberfläche · {region}"}
+
+
 def alle_hosts() -> list[dict]:
     gesehen, aus = set(), []
     for h in eigene_hosts() + ssh_hosts():
         if h["name"] not in gesehen and ziel_gueltig(h["ziel"]):
             gesehen.add(h["name"])
             aus.append(h)
-    aws = aws_eintrag()
-    if aws and aws["name"] not in gesehen:
-        aus.append(aws)
+    for e in (aws_eintrag(), aws_konsole_eintrag()):
+        if e and e["name"] not in gesehen:
+            aus.append(e)
     return aus
 
 

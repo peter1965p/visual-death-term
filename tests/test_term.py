@@ -147,6 +147,18 @@ class Daten(unittest.TestCase):
             self.assertIsNone(daten.aws_eintrag(c, vorhanden=False))
             self.assertIsNone(daten.aws_eintrag(Path(d) / "gibtsnicht", vorhanden=True))
 
+    def test_aws_konsole_eintrag_und_url_pruefung(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d) / "config"
+            c.write_text("[profile claude-admin]\nregion = eu-central-1\n")
+            e = daten.aws_konsole_eintrag(c, vorhanden=True)
+            self.assertEqual(e["url"], "https://eu-central-1.console.aws.amazon.com/console/home?region=eu-central-1")
+            self.assertTrue(daten.url_gueltig(e["url"]))
+            c.write_text("[profile x]\nregion = böse/../x\n")
+            self.assertIn("eu-central-1", daten.aws_konsole_eintrag(c, vorhanden=True)["url"])
+        for schlecht in ("http://eu-central-1.console.aws.amazon.com/", "https://evil.example.com/", "https://x.console.aws.amazon.com.evil.com/", "file:///etc/passwd", "javascript:alert(1)"):
+            self.assertFalse(daten.url_gueltig(schlecht), schlecht)
+
     def test_vor(self):
         self.assertEqual(daten.vor(1000, 1090), "vor 1 Min")
         self.assertEqual(daten.vor(0), "")

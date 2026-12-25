@@ -3,8 +3,8 @@ import os
 import shlex
 from pathlib import Path
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
-from PyQt6.QtGui import QAction, QColor, QGuiApplication, QKeySequence, QLinearGradient, QPainter, QPen, QShortcut
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
+from PyQt6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QKeySequence, QLinearGradient, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox,
                              QPushButton, QScrollArea, QSplitter, QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
@@ -218,6 +218,9 @@ class Dock(QWidget):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             if h.get("art") == "aws":
                 b.setToolTip(f"Neuer Reiter mit AWS-CLI bereit ({h['adresse']})")
+            elif h.get("art") == "link":
+                b.setToolTip(f"Öffnet die AWS-Konsole im Browser ({h['adresse']})")
+                b.setText("☁ " + h["name"])
             else:
                 b.setToolTip("Neuer lokaler Reiter" if not h["ziel"] else f"ssh {h['ziel']}" + (f"  ({h['adresse']})" if h.get("adresse") else ""))
             b.clicked.connect(lambda _=False, h=h: self.fenster.host_reiter(h))
@@ -485,6 +488,10 @@ class Hauptfenster(QWidget):
         return seite
 
     def host_reiter(self, h: dict):
+        if h.get("art") == "link":
+            if daten.url_gueltig(h.get("url", "")):
+                QDesktopServices.openUrl(QUrl(h["url"]))
+            return
         if h.get("art") == "aws":
             return self.neuer_reiter(name=h["name"], umgebung=h.get("umgebung"), vorsatz="")
         if not h.get("ziel"):
