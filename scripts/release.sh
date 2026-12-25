@@ -8,7 +8,7 @@ grep -qx "VERSION = \"$V\"" vdterm/__init__.py || { echo "VERSION in vdterm/__in
 [ -z "$(git status --porcelain --untracked-files=no)" ] || { echo "Arbeitsverzeichnis ist nicht sauber" >&2; exit 1; }
 QT_QPA_PLATFORM=offscreen "${PYTHON:-python3}" -W ignore -m unittest discover -s tests
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
-git archive --format=tar.gz --prefix=VisualDeathTerm/ -o "$D/VisualDeathTerm-Linux.tar.gz" HEAD vdterm README.md
+git archive --format=tar.gz --prefix=VisualDeathTerm/ -o "$D/VisualDeathTerm-Linux.tar.gz" HEAD vdterm README.md requirements.txt
 (cd "$D" && sha256sum VisualDeathTerm-Linux.tar.gz > SHA256SUMS.txt)
 git tag "v$V"
 git push -q origin HEAD "v$V"
