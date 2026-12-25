@@ -92,6 +92,10 @@ class Monitor(QWidget):
         self.sys = quelle.letzte_sys
         quelle.system.connect(self._system)
         quelle.ki.connect(self._ki)
+        if hasattr(quelle, "status_geaendert"):
+            quelle.status_geaendert.connect(lambda _t: self.update())
+        self.bl = messwerte.bloecke()
+        self.bl.geaendert.connect(self.update)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
 
     def titel(self) -> str:
@@ -109,11 +113,23 @@ class Monitor(QWidget):
         self.aktiviert.emit()
 
     def contextMenuEvent(self, e):
-        if not self.quelle.ki_da:
-            return
         m = QMenu(self)
-        m.addAction("Obergrenzen einstellen …").triggered.connect(self.grenzen_dialog)
+        m.addSection("Angezeigte Blöcke") if hasattr(m, "addSection") else None
+        for name, text in messwerte.BLOCKNAMEN.items():
+            if name in ("ki", "stunden") and not self.quelle.ki_da:
+                continue
+            a = m.addAction(text)
+            a.setCheckable(True)
+            a.setChecked(self.bl.an(name))
+            a.triggered.connect(lambda an, n=name: self.bl.setzen(n, an))
+        if self.quelle.ki_da:
+            m.addSeparator()
+            m.addAction("Obergrenzen einstellen …").triggered.connect(self.grenzen_dialog)
         m.exec(e.globalPos())
+
+    def aufraeumen(self):
+        if isinstance(self.quelle, messwerte.FernQuelle):
+            self.quelle.beenden()
 
     def grenzen_dialog(self):
         g = dict(self.quelle.grenzen)
@@ -195,6 +211,41 @@ class Monitor(QWidget):
         p.drawText(QPointF(x + 12, y + 20), beschriftung)
         p.setFont(self.font())
 
+    def _netzgraph(self, p, x, y, w, h, verlauf, beschriftung):
+        p.setPen(QPen(QColor(f.RAND), 1))
+        p.setBrush(QColor("#0b0d12"))
+        p.drawRoundedRect(QRectF(x, y, w, h), 8, 8)
+        n = 120
+        dx = (w - 12) / (n - 1)
+        spitze = max([max(a, b) for a, b in verlauf] + [10 * 1024.0])
+        for index, farbe in ((0, f.BLAU2), (1, f.ORANGE)):
+            if len(verlauf) < 2:
+                break
+            punkte = [QPointF(x + 6 + (n - len(verlauf) + i) * dx, y + h - 6 - min(1.0, v[index] / spitze) * (h - 20)) for i, v in enumerate(verlauf)]
+            if index == 0:
+                flaeche = QPainterPath()
+                flaeche.moveTo(punkte[0].x(), y + h - 6)
+                for pt in punkte:
+                    flaeche.lineTo(pt)
+                flaeche.lineTo(punkte[-1].x(), y + h - 6)
+                flaeche.closeSubpath()
+                g = QLinearGradient(0, y, 0, y + h)
+                g.setColorAt(0, QColor(90, 160, 230, 90))
+                g.setColorAt(1, QColor(90, 160, 230, 8))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(g)
+                p.drawPath(flaeche)
+            p.setPen(QPen(QColor(farbe), 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPolyline(punkte)
+        p.setFont(self._schrift(12, True))
+        p.setPen(QColor(f.TEXT))
+        p.drawText(QPointF(x + 12, y + 18), beschriftung)
+        p.setFont(self._schrift(10))
+        p.setPen(QColor(f.GEDAEMPFT))
+        p.drawText(QRectF(x, y + 4, w - 10, 16), Qt.AlignmentFlag.AlignRight, f"Spitze {messwerte.rate(spitze)}")
+        p.setFont(self.font())
+
     def _ki_teil(self, p, x, y, w, h, system_platz):
         k = self.ki or {}
         kopf = QColor(f.GEDAEMPFT)
@@ -202,6 +253,11 @@ class Monitor(QWidget):
             p.setPen(kopf)
             p.drawText(QRectF(x, y, w - 40, 24), "Nutzung wird gelesen …")
             return y + 40
+        zeigen_ki, zeigen_stunden = self.bl.an("ki"), self.bl.an("stunden")
+        if not zeigen_ki and not zeigen_stunden:
+            return y
+        if not zeigen_ki:
+            return self._stunden(p, x, y, w, h, system_platz, k)
         spalten = [("Modell", nutzung.modellname(k["modell"]), f.ORANGE),
                    ("Sitzung", nutzung.dauer(k["sitzung_min"]) if k["sitzung_min"] else "–", f.TEXT),
                    ("Heute", nutzung.kurz(k["heute"]) + " Token", f.TEXT)]
@@ -223,6 +279,11 @@ class Monitor(QWidget):
         self._balken(p, x, y, w - 40, k["kontext_pct"], "Kontext der Sitzung",
                      f"{int(k['kontext_pct'] * 100)} %  ·  {nutzung.kurz(k['kontext'])} von {nutzung.kurz(k['kontext_max'])}", f.ORANGE)
         y += 30
+        if not zeigen_stunden:
+            return y
+        return self._stunden(p, x, y, w, h, system_platz, k)
+
+    def _stunden(self, p, x, y, w, h, system_platz, k):
         hoehe = min(64, h - y - system_platz - 40)
         if hoehe >= 28:
             y = self._kopf(p, x, y, "TOKEN PRO STUNDE (HEUTE)")
@@ -241,40 +302,47 @@ class Monitor(QWidget):
 
     def _system_teil(self, p, x, y, w, h):
         s = self.sys or {}
-        if not s:
-            return
         kopf = QColor(f.GEDAEMPFT)
-        # Trennlinie und Überschrift
+        if not s:
+            status = getattr(self.quelle, "status", "")
+            if status:
+                p.setPen(QColor(f.ORANGE if status.startswith("keine") else f.GEDAEMPFT))
+                p.drawText(QRectF(x, y, w - 40, 60), Qt.TextFlag.TextWordWrap, status)
+            return
         if y > 30:
             p.setPen(QPen(QColor(f.RAND), 1))
             p.drawLine(QPointF(x, y - 6), QPointF(x + w - 40, y - 6))
             y += 8
+        an = self.bl.an
         y = self._kopf(p, x, y, "SYSTEM", s.get("modell", ""), w - 40)
         breit = w >= 640
         spalte = (w - 40 - 28) / 2 if breit else w - 40
         links_x, rechts_x = x, x + spalte + 28
         grenze = h - 14
-        fm_h = max(60, min(190, int((grenze - y) * 0.30)))
-        # --- linke Spalte: CPU-Verlauf, RAM, Swap, Netz ---
+        hoehe_g = max(60, min(170, int((grenze - y) * 0.26)))
         ly = y
-        if ly + fm_h < grenze:
-            self._verlaufsgraph(p, links_x, ly, spalte, fm_h, s["verlauf"], f"CPU  {int(s['cpu'] * 100)} %")
-            ly += fm_h + 20
-        reihen = [("RAM", s["ram"], f"{messwerte.groesse(s['ram_gb'][0])} / {messwerte.groesse(s['ram_gb'][1])}", f.ORANGE if s["ram"] > .85 else f.BLAU2)]
-        if s["swap_gb"][1]:
-            reihen.append(("Swap", s["swap"], f"{messwerte.groesse(s['swap_gb'][0])} / {messwerte.groesse(s['swap_gb'][1])}", f.BLAU2))
-        for n, v, t, c in reihen:
+        if an("cpu") and ly + hoehe_g < grenze:
+            self._verlaufsgraph(p, links_x, ly, spalte, hoehe_g, s["verlauf"], f"CPU  {int(s['cpu'] * 100)} %")
+            ly += hoehe_g + 20
+        if an("ram"):
+            reihen = [("RAM", s["ram"], f"{messwerte.groesse(s['ram_gb'][0])} / {messwerte.groesse(s['ram_gb'][1])}", f.ORANGE if s["ram"] > .85 else f.BLAU2)]
+            if s["swap_gb"][1]:
+                reihen.append(("Swap", s["swap"], f"{messwerte.groesse(s['swap_gb'][0])} / {messwerte.groesse(s['swap_gb'][1])}", f.BLAU2))
+            for n, v, t, c in reihen:
+                if ly + 14 < grenze:
+                    self._balken(p, links_x, ly, spalte, v, n, t, c, links=52, rechts_b=130)
+                    ly += 32
             if ly + 14 < grenze:
-                self._balken(p, links_x, ly, spalte, v, n, t, c, links=52, rechts_b=130)
-                ly += 32
-        p.setPen(kopf)
-        for text in (f"Netz   ↓ {messwerte.rate(s['netz'][0])}    ↑ {messwerte.rate(s['netz'][1])}",
-                     f"Last {s['last']:.2f}  ·  {s['kerne']} Threads  ·  läuft seit {messwerte.laufzeit_text(s['laufzeit'])}"):
-            if ly + 14 < grenze:
-                p.drawText(QPointF(links_x, ly + 4), text)
-                ly += 24
-        if s.get("top") and ly + 70 < grenze:
-            ly = self._kopf(p, links_x, ly + 10, "TOP-PROZESSE", "CPU  ·  RAM", spalte)
+                p.setPen(kopf)
+                p.drawText(QPointF(links_x, ly + 4), p.fontMetrics().elidedText(
+                    f"Last {s['last']:.2f}  ·  {s['kerne']} Threads  ·  läuft seit {messwerte.laufzeit_text(s['laufzeit'])}", Qt.TextElideMode.ElideRight, int(spalte)))
+                ly += 28
+        if an("netz") and s.get("netz_verlauf") and ly + 70 < grenze:
+            hn = max(56, min(110, int((grenze - ly) * 0.2)))
+            self._netzgraph(p, links_x, ly, spalte, hn, s["netz_verlauf"], f"Netz  ↓ {messwerte.rate(s['netz'][0])}   ↑ {messwerte.rate(s['netz'][1])}")
+            ly += hn + 18
+        if an("top") and s.get("top") and ly + 70 < grenze:
+            ly = self._kopf(p, links_x, ly + 4, "TOP-PROZESSE", "CPU  ·  RAM", spalte)
             for name, cpu, rss in s["top"]:
                 if ly + 14 >= grenze:
                     break
@@ -286,9 +354,8 @@ class Monitor(QWidget):
                 p.setPen(kopf)
                 p.drawText(QRectF(links_x + spalte - 76, ly - 10, 76, 20), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, messwerte.groesse(rss))
                 ly += 22
-        # --- rechte Spalte (bei schmaler Kachel darunter): Temperaturen, Platten, Lüfter ---
         ry, rx = (y, rechts_x) if breit else (ly + 8, links_x)
-        if s.get("temps") and ry + 40 < grenze:
+        if an("temps") and s.get("temps") and ry + 40 < grenze:
             ry = self._kopf(p, rx, ry, "TEMPERATUREN")
             for name, grad in s["temps"]:
                 if ry + 14 >= grenze:
@@ -302,7 +369,7 @@ class Monitor(QWidget):
                     p.drawText(QPointF(rx, ry + 4), f"Lüfter   {rpm} U/min")
                     ry += 24
             ry += 10
-        if s.get("platten") and ry + 40 < grenze:
+        if an("platten") and s.get("platten") and ry + 40 < grenze:
             ry = self._kopf(p, rx, ry, "PLATTEN")
             for d in s["platten"][:6]:
                 if ry + 14 >= grenze:
@@ -416,3 +483,5 @@ class Kachel(QFrame):
         t = self.terminal()
         if t:
             t.beenden()
+        elif isinstance(self.inhalt, Monitor):
+            self.inhalt.aufraeumen()

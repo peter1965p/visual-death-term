@@ -31,6 +31,52 @@ def grenzen_speichern(g: dict) -> None:
     datei.write_text(json.dumps(d, indent=1))
 
 
+BLOCKNAMEN = {"ki": "Claude-Nutzung", "stunden": "Token pro Stunde", "cpu": "CPU-Verlauf", "ram": "RAM und Swap", "netz": "Netz-Verlauf",
+              "top": "Top-Prozesse", "temps": "Temperaturen", "platten": "Platten"}
+
+
+class Bloecke(QObject):
+    """Welche Blöcke die Monitore zeigen (gilt für alle Monitor-Kacheln, gespeichert in term.json)."""
+    geaendert = pyqtSignal()
+
+    def __init__(self, datei: Path | None = None):
+        super().__init__()
+        self.datei = datei or daten.KONFIG / "term.json"
+        self.aktiv = set(BLOCKNAMEN)
+        try:
+            gespeichert = json.loads(self.datei.read_text()).get("bloecke")
+            if isinstance(gespeichert, list):
+                self.aktiv = {b for b in gespeichert if b in BLOCKNAMEN}
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def an(self, name: str) -> bool:
+        return name in self.aktiv
+
+    def setzen(self, name: str, an: bool):
+        if name not in BLOCKNAMEN or (name in self.aktiv) == an:
+            return
+        (self.aktiv.add if an else self.aktiv.discard)(name)
+        try:
+            d = json.loads(self.datei.read_text())
+        except (OSError, ValueError):
+            d = {}
+        d["bloecke"] = sorted(self.aktiv)
+        self.datei.parent.mkdir(parents=True, exist_ok=True)
+        self.datei.write_text(json.dumps(d, indent=1))
+        self.geaendert.emit()
+
+
+_bloecke: Bloecke | None = None
+
+
+def bloecke() -> Bloecke:
+    global _bloecke
+    if _bloecke is None:
+        _bloecke = Bloecke()
+    return _bloecke
+
+
 class _KiArbeit(QThread):
     fertig = pyqtSignal(dict)
 
@@ -62,6 +108,7 @@ class Quelle(QObject):
         self._proz_alt, self._proz_zeit, self._top = {}, 0.0, []
         self._modell = cpu_modell()
         self.cpu_verlauf: deque = deque(maxlen=120)
+        self.netz_verlauf: deque = deque(maxlen=120)
         self._arbeit = None
         self._aus = False
         self.grenzen = grenzen_laden()
@@ -107,6 +154,8 @@ class Quelle(QObject):
                            "verlauf": list(self.cpu_verlauf), "netz": self._netz(), "laufzeit": self._laufzeit(),
                            "ram_gb": voll[0], "swap_gb": voll[1], "platten": self._platten, "temps": temperaturen(), "luefter": luefter(),
                            "modell": self._modell, "top": self._top}
+        self.netz_verlauf.append(self.letzte_sys["netz"])
+        self.letzte_sys["netz_verlauf"] = list(self.netz_verlauf)
         self.system.emit(self.letzte_sys)
 
     def _cpu(self):
@@ -308,3 +357,177 @@ def rate(b: float) -> str:
 def laufzeit_text(s: float) -> str:
     t, h = int(s // 86400), int(s % 86400 // 3600)
     return f"{t} Tg {h} Std" if t else f"{h} Std {int(s % 3600 // 60)} Min"
+
+
+FERN_SKRIPT = r"""
+echo "model $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2)"
+echo "kerne $(grep -c '^processor' /proc/cpuinfo)"
+while :; do
+  echo "@@"
+  echo "stat $(head -1 /proc/stat)"
+  grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo
+  echo "load $(cat /proc/loadavg)"
+  echo "up $(cat /proc/uptime)"
+  awk -F'[: ]+' 'NR>2 && $2!="lo" {rx+=$3; tx+=$11} END {print "net", rx+0, tx+0}' /proc/net/dev
+  for h in /sys/class/hwmon/hwmon*; do
+    [ -r "$h/name" ] || continue
+    echo "hw $(cat "$h/name")"
+    for t in "$h"/temp*_input; do
+      [ -r "$t" ] || continue
+      l=$(cat "${t%_input}_label" 2>/dev/null | tr ' ' '_')
+      echo "t ${l:--} $(cat "$t")"
+    done
+  done
+  df -P -k 2>/dev/null | awk 'NR>1 && $1 ~ /^\/dev\// {print "disk", $1, $6, $2, $3}'
+  LC_ALL=C top -b -n 2 -d 1 2>/dev/null | awk '/^top -/ {f++} f==2 && $1 ~ /^[0-9]+$/ && $12!="top" && $12!="ps" && $12!="awk" && $12!="sh" && $12!="sleep" && n<5 {
+    r=$6; if (r ~ /m$/) r=r*1024; else if (r ~ /g$/) r=r*1048576; else if (r ~ /t$/) r=r*1073741824; n++; print "top", $9, int(r), $12}'
+  sleep 1
+done
+"""
+
+
+def fern_auswerten(zeilen: list[str], alt: dict, jetzt: float) -> tuple[dict, dict]:
+    """Ein Messblock der fernen Maschine → dasselbe Wörterbuch wie beim lokalen Monitor; alt = Zustand der letzten Messung."""
+    neu = dict(alt)
+    w: dict = {"cpu": 0.0, "ram": 0.0, "swap": 0.0, "platte": 0.0, "last": 0.0, "kerne": alt.get("kerne", 1), "laufzeit": 0.0, "netz": (0.0, 0.0),
+               "ram_gb": (0, 0), "swap_gb": (0, 0), "platten": [], "temps": [], "luefter": [], "modell": alt.get("modell", ""), "top": []}
+    mem, geraet, sensoren, geraete, gesehen, zaehler = {}, None, {}, [], set(), {}
+    for z in zeilen:
+        t = z.split()
+        if not t:
+            continue
+        try:
+            if t[0] == "stat":
+                f = [int(x) for x in t[2:10]]
+                leer, gesamt = f[3] + f[4], sum(f)
+                a = alt.get("cpu")
+                if a and gesamt > a[1]:
+                    w["cpu"] = max(0.0, min(1.0, 1 - (leer - a[0]) / (gesamt - a[1])))
+                neu["cpu"] = (leer, gesamt)
+            elif t[0].rstrip(":") in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+                mem[t[0].rstrip(":")] = int(t[1]) * 1024
+            elif t[0] == "load":
+                w["last"] = float(t[1])
+            elif t[0] == "up":
+                w["laufzeit"] = float(t[1])
+            elif t[0] == "net":
+                rx, tx = int(t[1]), int(t[2])
+                a = alt.get("netz")
+                if a and jetzt > a[0]:
+                    w["netz"] = (max(0.0, (rx - a[1]) / (jetzt - a[0])), max(0.0, (tx - a[2]) / (jetzt - a[0])))
+                neu["netz"] = (jetzt, rx, tx)
+            elif t[0] == "hw":
+                if geraet is not None and sensoren:
+                    geraete.append((geraet, sensoren))
+                geraet, sensoren = t[1], {}
+            elif t[0] == "t" and geraet is not None:
+                sensoren["temp" + str(len(sensoren) + 1) if t[1] == "-" else t[1].replace("_", " ")] = int(t[2]) / 1000
+            elif t[0] == "disk" and t[1] not in gesehen:
+                gesehen.add(t[1])
+                gesamt_b, belegt_b = int(t[3]) * 1024, int(t[4]) * 1024
+                if gesamt_b > 0:
+                    w["platten"].append({"ort": t[2], "gesamt": gesamt_b, "belegt": belegt_b})
+            elif t[0] == "top":
+                w["top"].append((t[3], float(t[1]), int(t[2]) * 1024))
+            elif t[0] == "model":
+                neu["modell"] = w["modell"] = " ".join(t[1:]).replace("(R)", "").replace("(TM)", "").replace(" Processor", "")
+            elif t[0] == "kerne":
+                neu["kerne"] = w["kerne"] = int(t[1])
+        except (ValueError, IndexError):
+            continue
+    if geraet is not None and sensoren:
+        geraete.append((geraet, sensoren))
+    for name, sens in geraete:
+        wahl = next((k for k in _HAUPT if k in sens), next(iter(sens)))
+        titel = _NAMEN.get(name, name)
+        zaehler[titel] = zaehler.get(titel, 0) + 1
+        w["temps"].append((titel if zaehler[titel] == 1 else f"{titel} {zaehler[titel]}", sens[wahl]))
+    if mem.get("MemTotal"):
+        w["ram"] = 1 - mem.get("MemAvailable", 0) / mem["MemTotal"]
+        w["ram_gb"] = (mem["MemTotal"] - mem.get("MemAvailable", 0), mem["MemTotal"])
+    if mem.get("SwapTotal"):
+        w["swap"] = 1 - mem.get("SwapFree", 0) / mem["SwapTotal"]
+        w["swap_gb"] = (mem["SwapTotal"] - mem.get("SwapFree", 0), mem["SwapTotal"])
+    if w["platten"]:
+        w["platte"] = w["platten"][0]["belegt"] / w["platten"][0]["gesamt"]
+    if "modell" not in neu:
+        neu["modell"] = ""
+    return w, neu
+
+
+class FernQuelle(QObject):
+    """Messwerte einer fernen Maschine über SSH (Schlüsselanmeldung, kein Passwort); gleiche Schnittstelle wie Quelle, nur ohne KI."""
+    system = pyqtSignal(dict)
+    ki = pyqtSignal(dict)
+    status_geaendert = pyqtSignal(str)
+
+    def __init__(self, ziel: str, eltern=None):
+        super().__init__(eltern)
+        if not daten.ziel_gueltig(ziel):
+            raise ValueError("ungültiges Ziel")
+        self.ziel, self.ki_da, self.grenzen = ziel, False, {}
+        self.letzte_ki, self.letzte_sys, self.status = {}, {}, "verbinde …"
+        self.cpu_verlauf: deque = deque(maxlen=120)
+        self.netz_verlauf: deque = deque(maxlen=120)
+        self._zustand: dict = {}
+        self._block: list[str] = []
+        self._puffer = b""
+        self._zeit = 0.0
+        self._proc = None
+
+    def starten(self):
+        from PyQt6.QtCore import QProcess
+        self._proc = QProcess(self)
+        self._proc.readyReadStandardOutput.connect(self._lesen)
+        self._proc.readyReadStandardError.connect(self._fehler)
+        self._proc.finished.connect(self._ende)
+        self._proc.start("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=6", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
+                                 "-T", "--", self.ziel, "sh", "-s"])
+        self._proc.write(FERN_SKRIPT.encode())
+        self._proc.closeWriteChannel()
+
+    def _setze_status(self, t: str):
+        if t != self.status:
+            self.status = t
+            self.status_geaendert.emit(t)
+
+    def _lesen(self):
+        self._puffer += bytes(self._proc.readAllStandardOutput())
+        *zeilen, self._puffer = self._puffer.split(b"\n")
+        for z in zeilen:
+            z = z.decode("utf-8", "replace").strip()
+            if z == "@@":
+                self._block_fertig()
+                self._block = []
+            else:
+                self._block.append(z)
+
+    def _block_fertig(self):
+        if not any(z.startswith("stat ") for z in self._block):
+            if self._block:      # die Kopfzeilen (model, kerne) gehören zum ersten Block
+                _, self._zustand = fern_auswerten(self._block, self._zustand, time.time())
+            return
+        w, self._zustand = fern_auswerten(self._block, self._zustand, time.time())
+        self.cpu_verlauf.append(w["cpu"])
+        self.netz_verlauf.append(w["netz"])
+        w["verlauf"], w["netz_verlauf"] = list(self.cpu_verlauf), list(self.netz_verlauf)
+        self.letzte_sys = w
+        self._setze_status("")
+        self.system.emit(w)
+
+    def _fehler(self):
+        t = bytes(self._proc.readAllStandardError()).decode("utf-8", "replace").strip().splitlines()
+        if t:
+            self._setze_status("keine Verbindung: " + t[-1][:90])
+
+    def _ende(self, *_):
+        if not self.letzte_sys:
+            self._setze_status(self.status if self.status.startswith("keine") else "keine Verbindung (SSH-Schlüssel nötig)")
+        else:
+            self._setze_status("Verbindung beendet")
+
+    def beenden(self):
+        if self._proc is not None:
+            self._proc.blockSignals(True)
+            self._proc.kill()
+            self._proc.waitForFinished(2000)

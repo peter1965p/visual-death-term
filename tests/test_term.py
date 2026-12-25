@@ -203,6 +203,48 @@ class Messwerte(unittest.TestCase):
         self.assertEqual(len(messwerte.prozess_ticks()) > 5, True)
 
 
+class FernMonitor(unittest.TestCase):
+    def test_ferne_messung_wird_wie_lokal_ausgewertet(self):
+        from vdterm import messwerte
+        block1 = ["model AMD Ryzen 5 PRO 3400G with Radeon Vega Graphics", "kerne 8", "stat cpu  100 0 100 800 0 0 0 0", "MemTotal: 1000 kB", "MemAvailable: 250 kB",
+                  "SwapTotal: 100 kB", "SwapFree: 100 kB", "load 0.50 0.4 0.3 1/200 99", "up 90000.5 1.0", "net 1000 2000",
+                  "hw k10temp", "t Tctl 49000", "hw acpitz", "t - 30000", "disk /dev/nvme0n1p3 / 1000 400", "disk /dev/nvme0n1p3 /home 1000 400", "top 12.5 2048 python"]
+        w, z = messwerte.fern_auswerten(block1, {}, 1000.0)
+        self.assertEqual(w["kerne"], 8)
+        self.assertAlmostEqual(w["ram"], 0.75)
+        self.assertEqual(w["temps"], [("CPU", 49.0), ("Board", 30.0)])
+        self.assertEqual([d["ort"] for d in w["platten"]], ["/"])
+        self.assertEqual(w["top"], [("python", 12.5, 2048 * 1024)])
+        block2 = ["stat cpu  200 0 200 900 0 0 0 0", "net 3000 4000"]
+        w2, _ = messwerte.fern_auswerten(block2, z, 1002.0)
+        self.assertAlmostEqual(w2["cpu"], 2 / 3)          # 300 Ticks vergangen, davon 100 im Leerlauf
+        self.assertEqual(w2["netz"], (1000.0, 1000.0))
+
+    def test_fernquelle_lehnt_ungueltiges_ziel_ab(self):
+        from vdterm import messwerte
+        with self.assertRaises(ValueError):
+            messwerte.FernQuelle("-oProxyCommand=x")
+
+    def test_fernskript_laeuft_in_sh_und_liefert_auswertbare_werte(self):
+        import subprocess
+        from vdterm import messwerte
+        skript = messwerte.FERN_SKRIPT.replace("sleep 1\ndone", "break\ndone")
+        out = subprocess.run(["sh", "-s"], input=skript, capture_output=True, text=True, timeout=30).stdout
+        bloecke = [b.strip().splitlines() for b in out.split("@@")]
+        w, _ = messwerte.fern_auswerten(bloecke[0] + bloecke[1], {}, time.time())
+        self.assertGreater(w["ram_gb"][1], 0)
+        self.assertGreater(w["kerne"], 0)
+
+    def test_bloecke_speichern_und_laden(self):
+        from vdterm import messwerte
+        with tempfile.TemporaryDirectory() as d:
+            b = messwerte.Bloecke(Path(d) / "term.json")
+            self.assertTrue(b.an("temps"))
+            b.setzen("temps", False)
+            self.assertFalse(messwerte.Bloecke(Path(d) / "term.json").an("temps"))
+            self.assertTrue(messwerte.Bloecke(Path(d) / "term.json").an("cpu"))
+
+
 class Nutzung(unittest.TestCase):
     def zeile(self, wann, ein=10, aus=20, neu=100, lesen=1000, modell="claude-sonnet-5-5", rid="r"):
         from datetime import datetime, timezone

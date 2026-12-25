@@ -225,9 +225,9 @@ class Dock(QWidget):
             else:
                 b.setToolTip("Neuer lokaler Reiter" if not h["ziel"] else f"ssh {h['ziel']}" + (f"  ({h['adresse']})" if h.get("adresse") else ""))
             b.clicked.connect(lambda _=False, h=h: self.fenster.host_reiter(h))
-            if h["name"] in eigene:
+            if h.get("ziel") and not h.get("art"):
                 b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-                b.customContextMenuRequested.connect(lambda pos, h=h, b=b: self._entfernen_menue(h, b, pos))
+                b.customContextMenuRequested.connect(lambda pos, h=h, b=b, eigen=h["name"] in eigene: self._host_menue(h, b, pos, eigen))
             self.knoepfe[h["name"]] = b
             self.reihe.addWidget(b)
         plus = QPushButton("+ Host")
@@ -239,9 +239,11 @@ class Dock(QWidget):
         haende(self.flaeche)
         self.markieren(self.aktiv or lokal)
 
-    def _entfernen_menue(self, h, b, pos):
+    def _host_menue(self, h, b, pos, eigen):
         m = QMenu(self)
-        m.addAction(f"„{h['name']}“ aus dem Dock entfernen").triggered.connect(lambda: (daten.host_entfernen(h["name"]), self.neu_aufbauen()))
+        m.addAction(f"Monitor-Kachel für „{h['name']}“ hinzufügen").triggered.connect(lambda: self.fenster.monitor_fuer_host(h))
+        if eigen:
+            m.addAction(f"„{h['name']}“ aus dem Dock entfernen").triggered.connect(lambda: (daten.host_entfernen(h["name"]), self.neu_aufbauen()))
         m.exec(b.mapToGlobal(pos))
 
     def markieren(self, name: str):
@@ -552,6 +554,17 @@ class Hauptfenster(QWidget):
         if s and s.aktive:
             s.teilen(s.aktive, Qt.Orientation.Horizontal, self.neue_kachel("M"))
 
+    def monitor_fuer_host(self, h: dict):
+        """Monitor-Kachel mit den Messwerten eines SSH-Hosts (Schlüsselanmeldung; ohne Schlüssel steht die Verbindungsmeldung in der Kachel)."""
+        s = self.aktuelle_seite()
+        if not s or not s.aktive or not h.get("ziel") or not daten.ziel_gueltig(h["ziel"]):
+            return
+        quelle = messwerte.FernQuelle(h["ziel"], self)
+        mon = Monitor(quelle)
+        k = Kachel(mon, f"Systemmonitor — {h['name']}")
+        quelle.starten()
+        s.teilen(s.aktive, Qt.Orientation.Horizontal, k)
+
     def kachel_schliessen(self, kachel: Kachel | None, nachfragen: bool = True):
         s = self.aktuelle_seite()
         if not s or kachel is None:
@@ -691,7 +704,9 @@ class Hauptfenster(QWidget):
                 ("Schrift größer", "plus", lambda: self.zoom(1)),
                 ("Schrift kleiner", "min", lambda: self.zoom(-1)),
                 ("Vollbild", "max", self.vollbild),
-                ("Nach Updates suchen", "bolt", lambda: update_ui.suchen(self, laut=True))]
+                ("Nach Updates suchen", "bolt", lambda: update_ui.suchen(self, laut=True))] + [
+            (f"Monitor-Kachel: {h['name']}", "monitor", lambda h=h: self.monitor_fuer_host(h))
+            for h in daten.alle_hosts() if h.get("ziel") and not h.get("art")]
 
     def palette_oeffnen(self):
         self.palette.oeffnen(self.aktionen())
@@ -774,8 +789,8 @@ class Hauptfenster(QWidget):
                                                 "Es laufen noch Programme: " + ", ".join(sorted(set(laufend))) + ".\n\nTrotzdem schließen?") != QMessageBox.StandardButton.Yes:
                 return e.ignore()
         for i in range(self.stapel.count()):
-            for t in self.stapel.widget(i).terminals():
-                t.beenden()
+            for k in self.stapel.widget(i).kacheln():
+                k.aufraeumen()
         self.quelle.beenden()
         e.accept()
         QApplication.instance().quit()
