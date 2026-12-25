@@ -221,7 +221,7 @@ class Monitor(QWidget):
         for index, farbe in ((0, f.BLAU2), (1, f.ORANGE)):
             if len(verlauf) < 2:
                 break
-            punkte = [QPointF(x + 6 + (n - len(verlauf) + i) * dx, y + h - 6 - min(1.0, v[index] / spitze) * (h - 20)) for i, v in enumerate(verlauf)]
+            punkte = [QPointF(x + 6 + (n - len(verlauf) + i) * dx, y + h - 6 - min(1.0, v[index] / spitze) * (h - 32)) for i, v in enumerate(verlauf)]
             if index == 0:
                 flaeche = QPainterPath()
                 flaeche.moveTo(punkte[0].x(), y + h - 6)
@@ -271,7 +271,7 @@ class Monitor(QWidget):
             p.drawText(QPointF(x + i * breite, y + 32), wert)
         p.setFont(self.font())
         y += 70
-        fenster = f"{int(k['fenster_pct'] * 100)} %  ·  Reset {nutzung.uhrzeit(k['fenster_reset'])}" if k["aktiv"] else "kein aktives Fenster"
+        fenster = f"{int(k['fenster_pct'] * 100)} %  ·  Reset {nutzung.uhrzeit(k['fenster_reset'])}" if k["aktiv"] else "startet mit der nächsten Nachricht"
         self._balken(p, x, y, w - 40, k["fenster_pct"] if k["aktiv"] else 0, "5-Stunden-Fenster", fenster, f.ORANGE)
         y += 34
         self._balken(p, x, y, w - 40, k["woche_pct"], "Woche (7 Tage)", f"{int(k['woche_pct'] * 100)} %  ·  {nutzung.kurz(k['woche'])}", f.BLAU2)
@@ -338,7 +338,7 @@ class Monitor(QWidget):
                     f"Last {s['last']:.2f}  ·  {s['kerne']} Threads  ·  läuft seit {messwerte.laufzeit_text(s['laufzeit'])}", Qt.TextElideMode.ElideRight, int(spalte)))
                 ly += 28
         if an("netz") and s.get("netz_verlauf") and ly + 70 < grenze:
-            hn = max(56, min(110, int((grenze - ly) * 0.2)))
+            hn = max(76, min(120, int((grenze - ly) * 0.22)))
             self._netzgraph(p, links_x, ly, spalte, hn, s["netz_verlauf"], f"Netz  ↓ {messwerte.rate(s['netz'][0])}   ↑ {messwerte.rate(s['netz'][1])}")
             ly += hn + 18
         if an("top") and s.get("top") and ly + 70 < grenze:
@@ -394,7 +394,7 @@ class Monitor(QWidget):
             p.setFont(self._schrift(10))
             p.setPen(QColor(f.GEDAEMPFT))
             grenze = "eingestellte Obergrenzen" if self.quelle.grenzen else "Obergrenze = höchster bisheriger Wert"
-            fuss = f"Claude-Werte aus den lokalen Sitzungen  ·  Rechtsklick: Obergrenzen  ·  {grenze}"
+            fuss = f"Claude-Werte aus den lokalen Sitzungen  ·  Rechtsklick: Blöcke und Obergrenzen  ·  {grenze}"
             p.drawText(QPointF(x, h - 8), p.fontMetrics().elidedText(fuss, Qt.TextElideMode.ElideRight, w - 40))
         p.end()
 
