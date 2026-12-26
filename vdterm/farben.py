@@ -3,8 +3,7 @@ from PyQt6.QtGui import QColor
 
 BLAU, BLAU2, ORANGE, GRUEN, ROT = "#2f7df6", "#5aa0e6", "#ff9a2e", "#39ff14", "#e5484d"
 BG, KACHEL, KOPF, RAND, TEXT, GEDAEMPFT = "#0c0e13", "#10131a", "#161a23", "#2a2f3c", "#e7e8ec", "#8b90a0"
-AMPEL = ((0.0, "#2ecc71"), (0.5, "#e8d44d"), (0.75, "#ff9a2e"), (1.0, "#e5484d"))   # Limit-Balken: grün → rot
-VIOLETT = "#9b6bff"      # CPU-Kurve
+AMPEL = ((0.0, "#2ecc71"), (0.5, "#e8d44d"), (0.75, "#ff9a2e"), (1.0, "#e5484d"))   # Limit-Balken und CPU: grün → rot
 SCHNELL = "#46e08a"      # Upload-Kurve (nicht das Neon-Grün für NEU)
 MINT = "#7fd1ae"   # Erfolg (kein Türkis)
 

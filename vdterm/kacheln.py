@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QToolButton, QVBoxLayout, QWidget
 
 from . import farben as f
@@ -84,6 +84,16 @@ def ampel(t: float) -> QColor:
     """0 = rot (langsam/wenig) … 1 = grün (schnell/viel)."""
     t = max(0.0, min(1.0, t))
     return QColor.fromHsvF(t * 0.36, 0.85, 1.0)
+
+
+def last_farbe(t: float) -> QColor:
+    """Auslastung 0…1 auf der Skala f.AMPEL: wenig = grün, voll = rot."""
+    t = max(0.0, min(1.0, t))
+    for (a, fa), (b, fb) in zip(f.AMPEL, f.AMPEL[1:]):
+        if t <= b:
+            u, c, d = (t - a) / (b - a), QColor(fa), QColor(fb)
+            return QColor(*(round(v + (w - v) * u) for v, w in zip(c.getRgb()[:3], d.getRgb()[:3])))
+    return QColor(f.AMPEL[-1][1])
 
 
 def upload_ampel(bytes_pro_s: float) -> QColor:
@@ -213,28 +223,33 @@ class Monitor(QWidget):
         n = 120
         dx = (w - 12) / (n - 1)
 
-        def linie(vals, farbe, breite, flaeche_fuellen=False):
+        def linie(vals, farbe, breite, last=False):
             if len(vals) < 2:
                 return
             punkte = [QPointF(x + 6 + (n - len(vals) + i) * dx, unten - max(0.0, min(1.0, v)) * hoch) for i, v in enumerate(vals)]
-            if flaeche_fuellen:
+            if last:      # CPU: Farbe nach Höhe, 0 % grün … 100 % rot
+                def verlauf(deckkraft_unten, deckkraft_oben):
+                    g = QLinearGradient(0, unten, 0, unten - hoch)
+                    for stelle, name in f.AMPEL:
+                        c = QColor(name)
+                        c.setAlpha(round(deckkraft_unten + (deckkraft_oben - deckkraft_unten) * stelle))
+                        g.setColorAt(stelle, c)
+                    return g
                 fl = QPainterPath()
                 fl.moveTo(punkte[0].x(), unten)
                 for pt in punkte:
                     fl.lineTo(pt)
                 fl.lineTo(punkte[-1].x(), unten)
                 fl.closeSubpath()
-                g = QLinearGradient(0, y + kopf_h, 0, y + h)
-                g.setColorAt(0, QColor(155, 107, 255, 120))
-                g.setColorAt(1, QColor(155, 107, 255, 10))
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(g)
+                p.setBrush(verlauf(40, 130))
                 p.drawPath(fl)
-            p.setPen(QPen(QColor(farbe), breite))
+                farbe = verlauf(255, 255)
+            p.setPen(QPen(QBrush(farbe) if last else QColor(farbe), breite))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPolyline(punkte)
 
-        linie(werte, f.VIOLETT, 1.6, True)
+        linie(werte, None, 1.6, True)
         spitze = 0.0
         if netz_verlauf:
             spitze = max([max(a, b) for a, b in netz_verlauf] + [10 * 1024.0])
@@ -246,7 +261,7 @@ class Monitor(QWidget):
         fm = p.fontMetrics()
         p.drawText(QPointF(x + 12, y + 20), "CPU")
         wert = f"{cpu_pct} %"
-        p.setPen(ampel(cpu_pct / 100))
+        p.setPen(last_farbe(cpu_pct / 100))
         p.drawText(QPointF(x + 12 + fm.horizontalAdvance("CPU  "), y + 20), wert)
         cx = x + 12 + fm.horizontalAdvance("CPU  " + wert) + 18
         if netz_jetzt is not None and netz_verlauf:
