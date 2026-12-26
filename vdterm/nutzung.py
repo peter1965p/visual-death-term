@@ -4,11 +4,13 @@ Gezählt werden Eingabe, Ausgabe und neu angelegter Cache („Token“); das Les
 Das Limit des Abos kennt der Rechner nicht: Prozentwerte beziehen sich auf eine einstellbare Obergrenze, sonst auf den höchsten bisherigen Wert."""
 import json
 import os
+import re
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 FENSTER = 5 * 3600
+WECHSEL = "<local-command-stdout>Set model to "   # Ausgabe von /model in der Sitzungsdatei
 WURZEL = Path(os.environ.get("VDTERM_CLAUDE", str(Path.home() / ".claude")))
 
 
@@ -23,6 +25,7 @@ class Leser:
         self.wurzel = wurzel or WURZEL
         self.stand: dict[Path, tuple[int, int]] = {}   # Datei → (gelesene Bytes, Größe)
         self.eintraege: dict[str, tuple] = {}          # Schlüssel → (Zeit, Token, Cache-Lesen, Modell, Kontext, Sitzung)
+        self.wechsel: tuple[float, str] | None = None  # jüngstes /model: (Zeit, Name)
 
     def aktualisieren(self):
         for datei in (self.wurzel / "projects").glob("**/*.jsonl"):
@@ -45,7 +48,24 @@ class Leser:
             for zeile in daten[:ende].split(b"\n"):
                 if b'"usage"' in zeile:
                     self._zeile(zeile, datei.stem)
+                elif b"Set model to " in zeile:
+                    self._wechsel(zeile)
             self.stand[datei] = (pos + ende, groesse)
+
+    def _wechsel(self, zeile: bytes):
+        """Merkt sich /model, damit der Monitor schon vor der nächsten Antwort das neue Modell zeigt."""
+        try:
+            d = json.loads(zeile)
+            text = d["message"]["content"]
+            zeit = datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
+        except (ValueError, KeyError, AttributeError, TypeError):
+            return
+        if d.get("type") != "user" or not isinstance(text, str) or not text.startswith(WECHSEL):
+            return      # nur die echte Befehlsausgabe, nicht zitierter Text
+        rest = re.sub(r"\x1b\[[0-9;]*m", "", text[len(WECHSEL):]).split("</local-command-stdout>")[0]
+        name = re.split(r" and saved| for this session| with |\n", rest)[0].replace("`", "").strip()
+        if name and (self.wechsel is None or zeit >= self.wechsel[0]):
+            self.wechsel = (zeit, name)
 
     def _zeile(self, zeile: bytes, sitzung: str):
         try:
@@ -80,7 +100,7 @@ def bloecke(eintraege: list[tuple]) -> list[dict]:
     return aus
 
 
-def auswerten(eintraege: list[tuple], jetzt: float | None = None, grenzen: dict | None = None) -> dict:
+def auswerten(eintraege: list[tuple], jetzt: float | None = None, grenzen: dict | None = None, wechsel: tuple | None = None) -> dict:
     """Alles, was der Monitor zeigt."""
     jetzt = jetzt or time.time()
     grenzen = grenzen or {}
@@ -89,7 +109,7 @@ def auswerten(eintraege: list[tuple], jetzt: float | None = None, grenzen: dict 
     if not eintraege:
         return ergebnis
     letzter = max(eintraege)
-    ergebnis["modell"] = letzter[3]
+    ergebnis["modell"] = wechsel[1] if wechsel and wechsel[0] > letzter[0] else letzter[3]
     ergebnis["kontext"] = letzter[4]
     kmax = int(grenzen.get("kontext") or (1_000_000 if "1m" in letzter[3].lower() or letzter[4] > 200_000 else 200_000))
     ergebnis["kontext_max"] = kmax
@@ -148,6 +168,8 @@ def uhrzeit(ts: float) -> str:
 
 def modellname(kennung: str) -> str:
     """„claude-sonnet-5-5“ → „Sonnet 5.5“, „claude-opus-4-1-20250805“ → „Opus 4.1“."""
+    if " " in kennung:      # schon ein Anzeigename aus /model
+        return kennung
     teile = [t for t in kennung.replace("claude-", "").split("-") if t and not (t.isdigit() and len(t) >= 6)]
     namen = [t.capitalize() for t in teile if not t.isdigit()]
     zahlen = [t for t in teile if t.isdigit()]

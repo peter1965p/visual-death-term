@@ -91,7 +91,7 @@ class _KiArbeit(QThread):
     def run(self):
         try:
             self.leser.aktualisieren()
-            self.fertig.emit(nutzung.auswerten(list(self.leser.eintraege.values()), grenzen=self.grenzen))
+            self.fertig.emit(nutzung.auswerten(list(self.leser.eintraege.values()), grenzen=self.grenzen, wechsel=self.leser.wechsel))
         except Exception:  # noqa: BLE001 – ein Lesefehler darf den Monitor nie stoppen
             self.fertig.emit({})
 

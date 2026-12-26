@@ -334,6 +334,27 @@ class Nutzung(unittest.TestCase):
     def test_ohne_eintraege(self):
         self.assertFalse(nutzung.auswerten([])["da"])
 
+    def test_modellwechsel_vor_der_naechsten_antwort(self):
+        from datetime import datetime, timezone
+        jetzt = time.time()
+        def befehl(wann, text):
+            return json.dumps({"type": "user", "timestamp": datetime.fromtimestamp(wann, timezone.utc).isoformat(),
+                               "message": {"role": "user", "content": text}}) + "\n"
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "projects" / "x"
+            p.mkdir(parents=True)
+            datei = p / "s1.jsonl"
+            datei.write_text(self.zeile(jetzt - 60) + befehl(jetzt - 30, "<local-command-stdout>Set model to `Opus 5.6` and saved as your default for new sessions</local-command-stdout>")
+                             + befehl(jetzt - 20, "er schrieb: Set model to Haiku"))
+            l = nutzung.Leser(Path(d))
+            l.aktualisieren()
+            modell = lambda: nutzung.modellname(nutzung.auswerten(list(l.eintraege.values()), jetzt, wechsel=l.wechsel)["modell"])
+            self.assertEqual(modell(), "Opus 5.6")
+            with open(datei, "a") as f:
+                f.write(self.zeile(jetzt - 10, rid="2"))
+            l.aktualisieren()
+            self.assertEqual(modell(), "Sonnet 5.5")
+
     def test_modellname(self):
         self.assertEqual(nutzung.modellname("claude-sonnet-5-5"), "Sonnet 5.5")
         self.assertEqual(nutzung.modellname("claude-opus-4-1-20250805"), "Opus 4.1")
