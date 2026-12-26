@@ -182,7 +182,7 @@ class Monitor(QWidget):
         p.setFont(self.font())
         return y + 22
 
-    def _balken(self, p, x, y, w, wert, name, rechts, farbe2=f.BLAU2, links=130, rechts_b=170):
+    def _balken(self, p, x, y, w, wert, name, rechts, farbe2=f.BLAU2, links=130, rechts_b=170, ampel=False):
         p.setPen(QColor(f.GEDAEMPFT))
         p.drawText(QRectF(x, y - 12, links, 24), Qt.AlignmentFlag.AlignVCenter, p.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, int(links - 6)))
         bx, bw = x + links, max(20, w - links - rechts_b)
@@ -192,8 +192,9 @@ class Monitor(QWidget):
         wert = max(0.0, min(1.0, wert))
         if wert > 0:
             g = QLinearGradient(bx, 0, bx + bw, 0)
-            g.setColorAt(0, QColor(f.BLAU))
-            g.setColorAt(1, QColor(farbe2))
+            # Ampel: der Verlauf liegt über der ganzen Schiene, die Spitze zeigt also, wie nah das Limit ist
+            for stelle, farbe in (f.AMPEL if ampel else ((0, f.BLAU), (1, farbe2))):
+                g.setColorAt(stelle, QColor(farbe))
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(g)
             p.drawRoundedRect(QRectF(bx, y - 7, max(14.0, bw * wert), 14), 7, 7)
@@ -348,9 +349,9 @@ class Monitor(QWidget):
         p.setFont(self.font())
         y += 70
         fenster = f"{int(k['fenster_pct'] * 100)} %  ·  Reset {nutzung.uhrzeit(k['fenster_reset'])}" if k["aktiv"] else "startet mit der nächsten Nachricht"
-        self._balken(p, x, y, w - 40, k["fenster_pct"] if k["aktiv"] else 0, "5-Stunden-Fenster", fenster, f.ORANGE)
+        self._balken(p, x, y, w - 40, k["fenster_pct"] if k["aktiv"] else 0, "5-Stunden-Fenster", fenster, ampel=True)
         y += 34
-        self._balken(p, x, y, w - 40, k["woche_pct"], "Woche (7 Tage)", f"{int(k['woche_pct'] * 100)} %  ·  {nutzung.kurz(k['woche'])}", f.BLAU2)
+        self._balken(p, x, y, w - 40, k["woche_pct"], "Woche (7 Tage)", f"{int(k['woche_pct'] * 100)} %  ·  {nutzung.kurz(k['woche'])}", ampel=True)
         y += 34
         self._balken(p, x, y, w - 40, k["kontext_pct"], "Kontext der Sitzung",
                      f"{int(k['kontext_pct'] * 100)} %  ·  {nutzung.kurz(k['kontext'])} von {nutzung.kurz(k['kontext_max'])}", f.ORANGE)
