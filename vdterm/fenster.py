@@ -1,12 +1,13 @@
 """Hauptfenster: Kopfleiste, Reiter, Kacheln, Dock, Palette."""
 import os
+import re
 import shlex
 from pathlib import Path
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
-from PyQt6.QtGui import QAction, QColor, QDesktopServices, QGuiApplication, QKeySequence, QLinearGradient, QPainter, QPen, QShortcut
+from PyQt6.QtGui import QAction, QColor, QCursor, QDesktopServices, QGuiApplication, QKeySequence, QLinearGradient, QPainter, QPen, QShortcut
 from PyQt6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox,
-                             QPushButton, QScrollArea, QSplitter, QStackedWidget, QTabBar, QToolButton, QVBoxLayout, QWidget)
+                             QPushButton, QScrollArea, QSplitter, QStackedWidget, QTabBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from . import VERSION, daten
 from . import farben as f
@@ -28,6 +29,24 @@ def kurzer_pfad(p: str) -> str:
     return "~" + p[len(h):] if p.startswith(h + "/") else p
 
 
+def laeuft_claude(t: Terminal) -> bool:
+    name = t.vordergrund_programm()
+    if not name and t.lebt and t.pid:      # ohne Shell davor ist Claude selbst das Programm der Kachel
+        try:
+            name = Path(f"/proc/{t.pid}/comm").read_text().strip()
+        except OSError:
+            pass
+    return name == "claude"
+
+
+def eingabe_offen(zeilen: list[str]) -> bool:
+    """True, wenn das Eingabefeld von Claude Code zu sehen ist: Trennlinie, darunter „❯“ (keine nummerierte Auswahl)."""
+    for oben, unten in zip(zeilen, zeilen[1:]):
+        if oben.startswith("───") and unten.startswith(("❯", ">")) and not re.match(r"[❯>]\s*\d+\.", unten):
+            return True
+    return False
+
+
 class Seite(QWidget):
     """Der Inhalt eines Reiters: ein Baum aus Teilern und Kacheln."""
 
@@ -35,6 +54,7 @@ class Seite(QWidget):
         super().__init__()
         self.fenster = fenster
         self.aktive: Kachel | None = None
+        self.letzte_shell: Kachel | None = None   # zuletzt aktives Terminal (ein Klick in den Monitor ändert das nicht)
         self.wurzel: QSplitter | None = None
         self.z = QVBoxLayout(self)
         self.z.setContentsMargins(0, 0, 0, 0)
@@ -97,6 +117,8 @@ class Seite(QWidget):
             except RuntimeError:
                 pass
         self.aktive = k
+        if k.terminal():
+            self.letzte_shell = k
         k.aktiv_setzen(True)
         self.fenster.kopf_aktualisieren()
 
@@ -447,6 +469,7 @@ class Hauptfenster(QWidget):
     def neue_kachel(self, art: str, befehl=None, ordner=None, name: str = "", umgebung=None, vorsatz: str = "ssh ") -> Kachel:
         if art == "M":
             mon = Monitor(self.quelle)
+            mon.modell_gewaehlt.connect(self.modell_setzen)
             k = Kachel(mon, mon.titel() + f"  ·  {daten.rechnername()}", "NEU")
             return k
         t = Terminal(befehl, ordner or self.ordner_start, umgebung=umgebung)
@@ -549,6 +572,28 @@ class Hauptfenster(QWidget):
         ordner = t.ordner() if t else None
         umgebung = t._start[2] if t else None      # AWS-Kacheln geben ihre Umgebung weiter (bei ssh ist sie leer)
         s.teilen(kachel, richtung, self.neue_kachel("S", ordner=ordner or None, umgebung=umgebung))
+
+    def claude_kachel(self) -> Kachel | None:
+        """Die Kachel des aktuellen Reiters, in der Claude Code läuft; bei mehreren die zuletzt benutzte."""
+        s = self.aktuelle_seite()
+        passend = [k for k in (s.kacheln() if s else []) if k.terminal() and laeuft_claude(k.terminal())]
+        if not passend:
+            return None
+        return s.letzte_shell if s.letzte_shell in passend else passend[0]
+
+    def modell_setzen(self, kurz: str):
+        k = self.claude_kachel()
+        if not k:
+            return QToolTip.showText(QCursor.pos(), "In diesem Reiter läuft kein Claude Code.")
+        t = k.terminal()
+        if not eingabe_offen(t.screen.display):      # sonst würde Enter z. B. eine Rückfrage bestätigen
+            return QToolTip.showText(QCursor.pos(), "Claude wartet gerade nicht auf eine Eingabe (offene Rückfrage?).")
+        self.aktuelle_seite().aktiv_setzen(k)
+        t.setFocus()
+        t.zum_ende()
+        t.schreiben(b"\x05\x15")                  # angefangenen Text wegnehmen (Strg Y holt ihn zurück)
+        t.schreiben(f"/model {kurz}")
+        QTimer.singleShot(250, lambda: t.schreiben("\r"))   # getrennt, sonst gilt es als Einfügen
 
     def monitor_dazu(self):
         s = self.aktuelle_seite()

@@ -492,6 +492,22 @@ class Fenster(unittest.TestCase):
         w.close()
 
 
+class Modellwechsel(unittest.TestCase):
+    def test_empfehlung_nach_aufgabe(self):
+        from vdterm.modellwahl import empfehlen
+        self.assertEqual(empfehlen("nenn mir paar Hashtags")[0], "haiku")
+        self.assertEqual(empfehlen("Fehler beim Login beheben")[0], "sonnet")
+        self.assertEqual(empfehlen("Security Audit vom Backend")[0], "opus")
+        self.assertEqual(empfehlen("Security Audit vom Backend", 0.6)[0], "opusplan")
+        self.assertEqual(empfehlen("")[0], "sonnet")
+
+    def test_nur_bei_offenem_eingabefeld(self):
+        from vdterm.fenster import eingabe_offen
+        self.assertTrue(eingabe_offen(["Ausgabe", "──────────", "❯ halber Satz", "──────────"]))
+        self.assertFalse(eingabe_offen(["Do you want to proceed?", "❯ 1. Yes", "  2. No"]))
+        self.assertFalse(eingabe_offen(["──────────", "❯ 1. Ja", "  2. Nein"]))
+
+
 if __name__ == "__main__":
     unittest.main()
 

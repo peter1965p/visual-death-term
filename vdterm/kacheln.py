@@ -5,12 +5,13 @@ from pathlib import Path
 
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QToolButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QToolButton, QVBoxLayout, QWidget
 
 from . import farben as f
 from . import messwerte, nutzung
 from .design import haende, symbol
 from .emulator import Terminal
+from .modellwahl import ModellDialog
 
 
 class Rahmen(QWidget):
@@ -105,6 +106,7 @@ def upload_ampel(bytes_pro_s: float) -> QColor:
 class Monitor(QWidget):
     """Systemmonitor; mit Claude Code auf dem Rechner zusätzlich der KI-Monitor."""
     aktiviert = pyqtSignal()
+    modell_gewaehlt = pyqtSignal(str)    # Kurzname für /model
 
     def __init__(self, quelle: messwerte.Quelle, eltern=None):
         super().__init__(eltern)
@@ -122,6 +124,8 @@ class Monitor(QWidget):
         self.bl = messwerte.bloecke()
         self.bl.geaendert.connect(self.update)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.DefaultContextMenu)
+        self.modell_feld = QRectF()      # Klickfläche „Modell“, nur beim lokalen Monitor
+        self.setMouseTracking(True)
 
     def titel(self) -> str:
         return "KI- & Systemmonitor — Claude Code" if self.quelle.ki_da else "Systemmonitor"
@@ -136,6 +140,24 @@ class Monitor(QWidget):
 
     def mousePressEvent(self, e):
         self.aktiviert.emit()
+        if e.button() == Qt.MouseButton.LeftButton and self.modell_feld.contains(e.position()):
+            self.modell_waehlen()
+
+    def mouseMoveEvent(self, e):
+        if self.modell_feld.contains(e.position()):
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.unsetCursor()
+
+    def modell_dialog(self) -> ModellDialog:
+        k = self.ki or {}
+        return ModellDialog(nutzung.modellname(k.get("modell", "")), k.get("woche_pct", 0.0), k.get("kontext", 0), self.window())
+
+    def modell_waehlen(self):
+        d = self.modell_dialog()
+        if d.exec() == QDialog.DialogCode.Accepted:
+            self.modell_gewaehlt.emit(d.gewaehlt())
+        d.deleteLater()
 
     def contextMenuEvent(self, e):
         m = QMenu(self)
@@ -361,6 +383,13 @@ class Monitor(QWidget):
             p.setFont(self._schrift(18, True))
             p.setPen(QColor(farbe))
             p.drawText(QPointF(x + i * breite, y + 32), wert)
+        if not isinstance(self.quelle, messwerte.FernQuelle):
+            p.setFont(self._schrift(18, True))
+            bw = p.fontMetrics().horizontalAdvance(spalten[0][1])
+            p.setPen(kopf)
+            p.setFont(self._schrift(12))
+            p.drawText(QPointF(x + bw + 8, y + 30), "▾")
+            self.modell_feld = QRectF(x - 4, y - 4, min(breite - 4, max(bw + 26, 70)), 44)
         p.setFont(self.font())
         y += 70
         fenster = f"{int(k['fenster_pct'] * 100)} %  ·  Reset {nutzung.uhrzeit(k['fenster_reset'])}" if k["aktiv"] else "startet mit der nächsten Nachricht"
@@ -489,6 +518,7 @@ class Monitor(QWidget):
         w, h = self.width(), self.height()
         x, y = 20, 18
         p.setFont(self.font())
+        self.modell_feld = QRectF()
         if self.quelle.ki_da:
             y = self._ki_teil(p, x, y, w, h, system_platz=230)
         self._system_teil(p, x, y, w, h - (22 if self.quelle.ki_da else 0))
