@@ -508,6 +508,29 @@ class Modellwechsel(unittest.TestCase):
         self.assertFalse(eingabe_offen(["──────────", "❯ 1. Ja", "  2. Nein"]))
 
 
+class Teilen(unittest.TestCase):
+    def test_monitor_behaelt_seine_breite(self):
+        from vdterm.fenster import Hauptfenster
+        w = Hauptfenster()
+        w.resize(1600, 900)
+        w.show()
+        warten(0.5)
+        s = w.aktuelle_seite()
+        shell, monitor = s.kacheln()
+        vorher = monitor.width()
+        s.aktiv_setzen(monitor)                        # auch dann wird das Terminal geteilt
+        w.teilen_aktive(Qt.Orientation.Horizontal)
+        warten(0.5)
+        a, b, m = s.kacheln()
+        self.assertIs(m, monitor)
+        self.assertAlmostEqual(m.width(), vorher, delta=8)
+        self.assertAlmostEqual(a.width(), b.width(), delta=8)
+        for t in s.terminals():
+            t.beenden()
+        w.beenden_bestaetigt = True
+        w.close()
+
+
 if __name__ == "__main__":
     unittest.main()
 

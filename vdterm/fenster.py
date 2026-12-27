@@ -131,9 +131,12 @@ class Seite(QWidget):
         self._anbinden(neu)
         eltern = kachel.parentWidget()
         if eltern.orientation() == richtung:
-            eltern.insertWidget(eltern.indexOf(kachel) + 1, neu)
-            gesamt = sum(eltern.sizes()) or 1000
-            eltern.setSizes([gesamt // eltern.count()] * eltern.count())
+            i = eltern.indexOf(kachel)
+            sizes = eltern.sizes()
+            eltern.insertWidget(i + 1, neu)
+            # nur die geteilte Kachel halbieren: die anderen (vor allem der Monitor) behalten ihre Breite
+            halb = max(2, sizes[i] - eltern.handleWidth()) // 2
+            eltern.setSizes(sizes[:i] + [halb, halb] + sizes[i + 1:])
         else:
             i = eltern.indexOf(kachel)
             sizes = eltern.sizes()
@@ -568,6 +571,8 @@ class Hauptfenster(QWidget):
         s = self.aktuelle_seite()
         if not s:
             return
+        if not kachel.terminal() and s.letzte_shell in s.kacheln():
+            kachel = s.letzte_shell                 # „Teilen“ nach Klick in den Monitor teilt das Terminal, nicht den Monitor
         t = kachel.terminal()
         ordner = t.ordner() if t else None
         umgebung = t._start[2] if t else None      # AWS-Kacheln geben ihre Umgebung weiter (bei ssh ist sie leer)
