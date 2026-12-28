@@ -22,8 +22,8 @@ RAND = 10   # Innenabstand in Pixeln
 LEISTE_B = 10   # Breite der Scrollleiste
 LEISTE_STIL = (
     "QScrollBar:vertical { background: transparent; width: 10px; margin: 0; }"
-    "QScrollBar::handle:vertical { background: #3a4152; border-radius: 3px; min-height: 36px; margin: 0 2px; }"
-    "QScrollBar::handle:vertical:hover, QScrollBar::handle:vertical:pressed { background: #ff9a2e; }"
+    "QScrollBar::handle:vertical { background: #383b47; border-radius: 3px; min-height: 36px; margin: 0 2px; }"
+    "QScrollBar::handle:vertical:hover, QScrollBar::handle:vertical:pressed { background: #f5a623; }"
     "QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }"
     "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }")
 

@@ -275,7 +275,7 @@ class Dock(QWidget):
         self.aktiv = name
         for n, b in self.knoepfe.items():
             b.setStyleSheet(
-                f"QPushButton {{ background:#1a1e29; border:1px solid {f.BLAU if n == name else f.RAND}; border-radius:15px; padding:0 16px; color:{f.TEXT if n == name else f.GEDAEMPFT}; }}"
+                f"QPushButton {{ background:#252833; border:1px solid {f.BLAU if n == name else f.RAND}; border-radius:9px; padding:0 16px; color:{f.TEXT if n == name else f.GEDAEMPFT}; }}"
                 f"QPushButton:hover {{ border-color:{f.BLAU2}; color:{f.TEXT}; }}")
 
 
@@ -359,7 +359,7 @@ class Hauptfenster(QWidget):
         self.kopf_such.setObjectName("knopf")
         self.kopf_such.setIcon(symbol("search", f.GEDAEMPFT, 16))
         self.kopf_such.setMinimumWidth(320)
-        self.kopf_such.setStyleSheet(f"QPushButton#knopf {{ text-align:left; color:{f.GEDAEMPFT}; background:#0b0d12; }}")
+        self.kopf_such.setStyleSheet(f"QPushButton#knopf {{ text-align:left; color:{f.GEDAEMPFT}; background:#1d1f26; }}")
         self.kopf_such.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         hinweis = QLabel("Strg K")
         hinweis.setStyleSheet(f"color:{f.GEDAEMPFT}; font-family:'DejaVu Sans Mono'; font-size:11px;")

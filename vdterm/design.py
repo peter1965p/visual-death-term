@@ -77,7 +77,7 @@ def logo_zeichnen(p: QPainter, x: float, y: float, s: float):
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setPen(QPen(QColor(f.RAND), 1))
-    p.setBrush(QColor("#0b0d12"))
+    p.setBrush(QColor("#1d1f26"))
     p.drawRoundedRect(QRectF(x, y, s, s), s * .24, s * .24)
     g = QLinearGradient(x, y, x + s, y + s)
     g.setColorAt(0, QColor(f.BLAU))
@@ -118,7 +118,7 @@ class FensterKnopf(QAbstractButton):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         aktiv = self.window().isActiveWindow() if self.window() else True
         p.setOpacity(1.0 if aktiv else 0.45)
-        ring = QColor("#ff8a1f" if self.art == "close" else "#2f7df6")
+        ring = QColor("#f5a623" if self.art == "close" else "#5aa0e6")
         fuell = QColor(ring)
         fuell.setAlphaF(1.0 if self.isDown() else 0.85 if self.underMouse() else 0.0)
         p.translate(4, 4)                                   # 18×18 im 26×26-Feld
@@ -160,35 +160,35 @@ def haende(wurzel: QWidget):
 STIL = f"""
 * {{ font-family: "Noto Sans", "DejaVu Sans", sans-serif; font-size: 13px; color: {f.TEXT}; }}
 QToolTip {{ background: {f.KOPF}; color: {f.TEXT}; border: 1px solid {f.RAND}; padding: 4px 8px; }}
-QMenu {{ background: #12151c; border: 1px solid #3a4156; border-radius: 10px; padding: 6px; }}
+QMenu {{ background: #252833; border: 1px solid #383b47; border-radius: 10px; padding: 6px; }}
 QMenu::item {{ padding: 7px 26px 7px 14px; border-radius: 6px; }}
-QMenu::item:selected {{ background: #1f3b6e; }}
+QMenu::item:selected {{ background: #2c303b; }}
 QMenu::item:disabled {{ color: {f.GEDAEMPFT}; }}
 QMenu::separator {{ height: 1px; background: {f.RAND}; margin: 5px 8px; }}
-QPushButton#knopf, QToolButton#knopf {{ background: #1d212b; border: 1px solid {f.RAND}; border-radius: 17px; padding: 0 14px; min-height: 32px; }}
-QPushButton#knopf:hover, QToolButton#knopf:hover {{ border-color: {f.BLAU}; background: #1a2740; }}
-QPushButton#knopf:pressed, QToolButton#knopf:pressed {{ background: #14264a; }}
-QToolButton#rund {{ background: #1d212b; border: 1px solid {f.RAND}; border-radius: 17px; min-width: 34px; max-width: 34px; min-height: 32px; max-height: 32px; }}
+QPushButton#knopf, QToolButton#knopf {{ background: #252833; border: 1px solid {f.RAND}; border-radius: 9px; padding: 0 14px; min-height: 32px; }}
+QPushButton#knopf:hover, QToolButton#knopf:hover {{ border-color: {f.BLAU}; background: #2c303b; }}
+QPushButton#knopf:pressed, QToolButton#knopf:pressed {{ background: #2c303b; }}
+QToolButton#rund {{ background: #252833; border: 1px solid {f.RAND}; border-radius: 9px; min-width: 34px; max-width: 34px; min-height: 32px; max-height: 32px; }}
 QToolButton#rund::menu-indicator {{ image: none; width: 0; }}
-QToolButton#rund:hover {{ border-color: {f.BLAU}; background: #1a2740; }}
+QToolButton#rund:hover {{ border-color: {f.BLAU}; background: #2c303b; }}
 QToolButton#klein {{ background: transparent; border: none; border-radius: 6px; padding: 3px; }}
-QToolButton#klein:hover {{ background: #232838; }}
+QToolButton#klein:hover {{ background: #2c303b; }}
 QToolButton#fensterknopf {{ background: transparent; border: none; border-radius: 8px; min-width: 34px; min-height: 28px; }}
-QToolButton#fensterknopf:hover {{ background: #232838; }}
+QToolButton#fensterknopf:hover {{ background: #2c303b; }}
 QToolButton#schliessen:hover {{ background: {f.ROT}; }}
-QLineEdit {{ background: #0b0d12; border: 1px solid {f.RAND}; border-radius: 12px; padding: 6px 12px; selection-background-color: {f.BLAU}; }}
+QLineEdit {{ background: #1d1f26; border: 1px solid {f.RAND}; border-radius: 9px; padding: 6px 12px; selection-background-color: {f.BLAU}; }}
 QLineEdit:focus {{ border-color: {f.ORANGE}; }}
 QTabBar {{ background: transparent; }}
-QTabBar::tab {{ background: #1a1e29; color: {f.GEDAEMPFT}; border: 1px solid {f.RAND}; border-radius: 15px; padding: 6px 8px 6px 16px; margin: 4px 8px 4px 0; min-width: 90px; max-width: 220px; }}
-QTabBar::tab:selected {{ color: {f.TEXT}; border-color: {f.BLAU}; background: #14264a; }}
-QTabBar::tab:hover:!selected {{ border-color: #46506a; color: {f.TEXT}; }}
+QTabBar::tab {{ background: #252833; color: {f.GEDAEMPFT}; border: 1px solid {f.RAND}; border-radius: 9px; padding: 6px 8px 6px 16px; margin: 4px 8px 4px 0; min-width: 90px; max-width: 220px; }}
+QTabBar::tab:selected {{ color: {f.ORANGE}; border-color: {f.ORANGE}; background: #2c303b; }}
+QTabBar::tab:hover:!selected {{ border-color: #4a4e5c; color: {f.TEXT}; }}
 QSplitter::handle {{ background: transparent; }}
 QScrollArea {{ background: transparent; border: none; }}
 QScrollBar:horizontal {{ height: 6px; background: transparent; }}
-QScrollBar::handle:horizontal {{ background: #2a2f3c; border-radius: 3px; min-width: 30px; }}
+QScrollBar::handle:horizontal {{ background: #383b47; border-radius: 3px; min-width: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
-QDialog, QMessageBox, QInputDialog {{ background: #12151c; }}
-QPushButton {{ background: #1d212b; border: 1px solid {f.RAND}; border-radius: 8px; padding: 6px 16px; }}
+QDialog, QMessageBox, QInputDialog {{ background: #252833; }}
+QPushButton {{ background: #252833; border: 1px solid {f.RAND}; border-radius: 8px; padding: 6px 16px; }}
 QPushButton:hover {{ border-color: {f.BLAU}; }}
 QPushButton:default {{ border-color: {f.BLAU}; }}
 """

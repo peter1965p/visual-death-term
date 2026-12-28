@@ -229,7 +229,7 @@ class Palette(QWidget):
         for i, a in ((7, 10), (5, 18), (3, 30)):
             p.setPen(QPen(QColor(255, 154, 46, a), i))
             p.drawRoundedRect(QRectF(k).adjusted(-i / 2, -i / 2, i / 2, i / 2), 22, 22)
-        p.setPen(QPen(QColor("#3a4156"), 1))
+        p.setPen(QPen(QColor("#383b47"), 1))
         p.setBrush(QColor(18, 21, 30, 250))
         p.drawRoundedRect(QRectF(k), 22, 22)
         p.setPen(QPen(QColor(f.RAND), 1))

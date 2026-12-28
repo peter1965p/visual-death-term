@@ -35,8 +35,8 @@ def grenzen_speichern(g: dict) -> None:
     datei.write_text(json.dumps(d, indent=1))
 
 
-BLOCKNAMEN = {"ki": "Claude-Nutzung", "stunden": "Token pro Stunde", "cpu": "CPU-Verlauf", "ram": "RAM und Swap", "netz": "Netz (im CPU-Graphen)",
-              "top": "Top-Prozesse", "temps": "Temperaturen", "platten": "Platten", "disk": "Datenträger-Rate", "ollama": "Ollama (falls es läuft)"}
+BLOCKNAMEN = {"ki": "Claude-Nutzung", "stunden": "Token pro Stunde", "cpu": "Prozessor", "ram": "Arbeitsspeicher", "netz": "Netzwerk",
+              "temps": "Temperaturen", "platten": "Platten", "disk": "Datenträger-Rate", "ollama": "Ollama (falls es läuft)"}
 
 
 class Bloecke(QObject):
@@ -133,6 +133,7 @@ class Quelle(QObject):
         self._ollama_arbeit = None
         self._platten, self._platten_zeit = [], 0.0
         self._proz_alt, self._proz_zeit, self._top = {}, 0.0, []
+        self._kern_alt = []
         self._modell = cpu_modell()
         self.cpu_verlauf: deque = deque(maxlen=120)
         self.netz_verlauf: deque = deque(maxlen=120)
@@ -204,6 +205,11 @@ class Quelle(QObject):
                            "verlauf": list(self.cpu_verlauf), "netz": self._netz(), "laufzeit": self._laufzeit(),
                            "ram_gb": voll[0], "swap_gb": voll[1], "platten": self._platten, "temps": temperaturen(), "luefter": luefter(),
                            "modell": self._modell, "top": self._top}
+        kerne = kern_ticks(_lesen(Path("/proc/stat")))
+        self.letzte_sys["kern_last"] = [max(0.0, min(1.0, 1 - (l - al) / (g - ag))) if g > ag else 0.0
+                                        for (l, g), (al, ag) in zip(kerne, self._kern_alt)]
+        self._kern_alt = kerne
+        self.letzte_sys["kern_ghz"] = kern_takte(len(self.letzte_sys["kern_last"]))
         self.netz_verlauf.append(self.letzte_sys["netz"])
         self.letzte_sys["netz_verlauf"] = list(self.netz_verlauf)
         self.letzte_sys["io"] = self._io()
@@ -436,6 +442,24 @@ def top_prozesse(neu: dict, alt: dict, dt: float, anzahl: int = 5) -> list[tuple
             zeilen.append((name, (ticks - alt[pid][1]) / TAKT / dt * 100, rss))
     zeilen.sort(key=lambda z: (z[1], z[2]), reverse=True)
     return zeilen[:anzahl]
+
+
+def kern_ticks(text: str) -> list[tuple[int, int]]:
+    """/proc/stat → je Thread (Leerlauf, gesamt)."""
+    aus = []
+    for z in text.splitlines():
+        if z.startswith("cpu") and z[3:4].isdigit():
+            t = [int(x) for x in z.split()[1:9]]
+            aus.append((t[3] + t[4], sum(t)))
+    return aus
+
+
+def kern_takte(anzahl: int, wurzel: Path = Path("/sys/devices/system/cpu")) -> list[float]:
+    """GHz je Thread; leer, wenn der Kernel keinen Takt nennt."""
+    try:
+        return [int((wurzel / f"cpu{i}/cpufreq/scaling_cur_freq").read_text()) / 1e6 for i in range(anzahl)]
+    except (OSError, ValueError):
+        return []
 
 
 def cpu_modell() -> str:
