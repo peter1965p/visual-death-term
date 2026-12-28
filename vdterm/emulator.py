@@ -5,6 +5,7 @@ Titel, Arbeitsordner und Vordergrundprogramm der Shell, Suche im sichtbaren Bere
 import fcntl
 import os
 import pty
+import re
 import signal
 import struct
 import termios
@@ -55,6 +56,40 @@ class Bildschirm(pyte.HistoryScreen):
         self.alt = False           # Alternativbildschirm (1049/1047/47)
         self._alt_sicherung = None
 
+    def resize(self, lines=None, columns=None):
+        """Wie übliche Terminals: zuerst fallen leere Zeilen unter dem Cursor weg, erst dann wandert oben etwas in den Verlauf.
+        pyte schneidet immer oben ab – beim Kurz-kleiner-Werden (Bildschirm wacht auf) verschwand so der Prompt."""
+        lines, columns = lines or self.lines, columns or self.columns
+        if (lines, columns) == (self.lines, self.columns):
+            return
+        while self.history.position < self.history.size:      # erst ans Ende blättern
+            self.next_page()
+        if lines != self.lines:
+            self._zeilen_anpassen(self.buffer, self.cursor, lines, verlauf=not self.alt)
+            if self.alt:                                      # der verdeckte Hauptschirm zieht mit
+                puffer, cursor, _ = self._alt_sicherung
+                self._zeilen_anpassen(puffer, cursor, lines, verlauf=True)
+                self._alt_sicherung = (puffer, cursor, None)
+            self.lines = lines
+        super().resize(lines, columns)                        # nur noch die Spalten
+        self.set_margins()
+        self.dirty = set(range(lines))
+
+    def _zeilen_anpassen(self, puffer, cursor, neu: int, verlauf: bool):
+        alt = self.lines
+        if neu < alt:
+            weg = max(0, cursor.y - (neu - 1))
+            if verlauf:
+                self.history.top.extend(puffer[y] for y in range(weg))
+            zeilen = [puffer[y + weg] for y in range(neu)]
+        else:
+            weg = -min(neu - alt, len(self.history.top)) if verlauf else 0
+            geholt = [self.history.top.pop() for _ in range(-weg)][::-1]
+            zeilen = geholt + [puffer[y] for y in range(alt)]
+        puffer.clear()
+        puffer.update(enumerate(zeilen))
+        cursor.y = max(0, min(neu - 1, cursor.y - weg))
+
     def _alt_ein(self):
         if self.alt:
             return
@@ -75,6 +110,7 @@ class Bildschirm(pyte.HistoryScreen):
         self.cursor.attrs = cur.attrs
         self.margins = rand
         self._alt_sicherung = None
+        self.ensure_vbounds()
         self.dirty = set(range(self.lines))
 
     def index(self):
@@ -166,6 +202,63 @@ def schrift_waehlen(groesse: int = 12) -> QFont:
     return f
 
 
+# Folgen mit < > = (erweiterte Tasten, Versionsfragen) versteht pyte nicht: es läse „>4;2m“ als Unterstreichen.
+_PRIVAT = re.compile(rb"\x1b\[(?:([<>=])([0-9;:]*)([ -/]*[@-~])|\?u|0?c)")
+_ANGEFANGEN = re.compile(rb"\x1b(?:\[[<>=?]?[0-9;:]*[ -/]*)?$")
+
+
+class TastenProtokoll:
+    """Der Teil des Kitty-Tastaturprotokolls, den Claude Code & Co. brauchen: auf Fragen antworten und merken, ob es eingeschaltet ist."""
+
+    def __init__(self):
+        self.stapel: list[int] = []
+        self._rest = b""
+
+    @property
+    def an(self) -> bool:
+        return bool(self.stapel and self.stapel[-1])
+
+    def filtern(self, daten: bytes) -> tuple[bytes, bytes]:
+        """Ausgabe des Programms → (was der Bildschirm bekommt, was an das Programm zurückgeht)."""
+        daten, self._rest = self._rest + daten, b""
+        halb = _ANGEFANGEN.search(daten[-32:])
+        if halb:                                      # Folge ist über zwei Lesevorgänge verteilt
+            schnitt = len(daten) - len(halb.group(0))
+            daten, self._rest = daten[:schnitt], daten[schnitt:]
+        antwort = []
+
+        def eine(m):
+            art, werte, ende = m.group(1), m.group(2), m.group(3)
+            if art is None:
+                if m.group(0).endswith(b"u"):
+                    antwort.append(b"\x1b[?%du" % (self.stapel[-1] if self.stapel else 0))
+                else:
+                    antwort.append(b"\x1b[?62;22c")
+                return b""
+            if ende == b"u":
+                zahl = int(werte.split(b";")[0] or 0)
+                if art == b">":
+                    self.stapel = (self.stapel + [zahl])[-16:]
+                elif art == b"<":
+                    del self.stapel[max(0, len(self.stapel) - (zahl or 1)):]
+                else:
+                    self.stapel[-1:] = [zahl]
+            return b""
+
+        return _PRIVAT.sub(eine, daten), b"".join(antwort)
+
+
+def enter_mit_zusatz(taste: int, mods) -> bytes | None:
+    """Strg/Umschalt + Enter als eigene Taste (CSI u) – nur für Programme, die das angefordert haben."""
+    if taste not in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        return None
+    strg = bool(mods & Qt.KeyboardModifier.ControlModifier)
+    umschalt = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+    if not (strg or umschalt):
+        return None
+    return b"\x1b[13;%du" % (1 + (1 if umschalt else 0) + (4 if strg else 0))
+
+
 def taste_zu_bytes(taste: int, mods, text: str, pfeile_anwendung: bool) -> bytes | None:
     """Tastendruck → Bytes für die Shell; None = nicht unsere Sache."""
     strg = bool(mods & Qt.KeyboardModifier.ControlModifier)
@@ -218,6 +311,7 @@ class Terminal(QWidget):
         self.vordergrund = QColor(farben.TEXT)
         self.screen = Bildschirm(80, 24, verlauf)
         self.stream = pyte.ByteStream(self.screen)
+        self.protokoll = TastenProtokoll()
         self.fd: int | None = None
         self.pid: int | None = None
         self.lebt = False
@@ -309,6 +403,7 @@ class Terminal(QWidget):
     def starten(self, befehl=None, ordner=None, umgebung=None):
         if self.lebt:
             return
+        self.protokoll = TastenProtokoll()
         pid, fd = pty.fork()
         if pid == 0:
             try:
@@ -343,6 +438,9 @@ class Terminal(QWidget):
             daten = b""
         if not daten:
             return self._ende()
+        daten, antwort = self.protokoll.filtern(daten)
+        if antwort:
+            self.schreiben(antwort)
         self.stream.feed(daten)
         if self.screen.glocke:
             self.screen.glocke = False
@@ -529,6 +627,12 @@ class Terminal(QWidget):
                 self.starten(*self._start)
             return
         m, k = e.modifiers(), e.key()
+        if self.protokoll.an and (self.vordergrund_programm() or self._start[0]):
+            b = enter_mit_zusatz(k, m)
+            if b is not None:
+                self.auswahl = None
+                self.zum_ende()
+                return self.schreiben(b)
         cs = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
         if m & cs == cs:
             if k == Qt.Key.Key_C:

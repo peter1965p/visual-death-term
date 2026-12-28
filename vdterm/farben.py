@@ -1,10 +1,10 @@
 """Farben des Visual Death Cockpit: ruhiges Dunkelgrau, Orange für Titel, Blau für Kurven; Neongrün nur für „NEU“."""
 from PyQt6.QtGui import QColor
 
-BLAU, BLAU2, ORANGE, GRUEN, ROT = "#5aa0e6", "#5aa0e6", "#f5a623", "#39ff14", "#f0716a"
+BLAU, BLAU2, ORANGE, GRUEN, ROT = "#5aa0e6", "#5aa0e6", "#f5a623", "#39ff14", "#ff1020"
 BG, KACHEL, KOPF, RAND, TEXT, GEDAEMPFT = "#1a1c22", "#1d1f26", "#252833", "#383b47", "#e7e8ec", "#9a9eab"
 FELD, AKTIV, GUT = "#1d1f26", "#2c303b", "#3ddc5a"      # Balkengrund, gewählt/darüber, Zone „alles gut“
-AMPEL = ((0.0, "#2ecc71"), (0.5, "#e8d44d"), (0.75, "#f5a623"), (1.0, "#e5484d"))   # Limit-Balken und CPU: grün → rot
+AMPEL = ((0.0, "#2ecc71"), (0.5, "#e8d44d"), (0.75, "#f5a623"), (1.0, "#ff1020"))   # Limit-Balken und CPU: grün → rot
 SCHNELL = "#46e08a"      # Upload-Kurve (nicht das Neon-Grün für NEU)
 MINT = "#7fd1ae"   # Erfolg (kein Türkis)
 

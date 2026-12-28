@@ -1,2 +1,2 @@
 """Visual Death Term – das Terminal der Visual-Death-Familie: Kacheln, Reiter, Befehlspalette, KI-Monitor."""
-VERSION = "0.2.0"
+VERSION = "0.2.1"

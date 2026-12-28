@@ -606,6 +606,75 @@ class Verlauf(unittest.TestCase):
             self._ende(t)
 
 
+class Groesse(unittest.TestCase):
+    def schirm(self, text: str, zeilen=10):
+        import pyte
+
+        from vdterm.emulator import Bildschirm
+        s = Bildschirm(40, zeilen)
+        pyte.Stream(s).feed(text)
+        return s
+
+    @staticmethod
+    def bild(s):
+        return [z.rstrip() for z in s.display]
+
+    def test_kurz_kleiner_laesst_den_zweizeiligen_prompt_stehen(self):
+        s = self.schirm("\r\n╭─ prompt\r\n╰─❯ ")
+        for _ in range(3):
+            s.resize(3, 40)
+            s.resize(10, 40)
+        self.assertEqual(self.bild(s)[:3], ["", "╭─ prompt", "╰─❯"])
+        self.assertEqual(s.cursor.y, 2)
+
+    def test_volle_seite_wandert_in_den_verlauf_und_zurueck(self):
+        s = self.schirm("\r\n".join(f"z{i}" for i in range(10)))
+        s.resize(4, 40)
+        self.assertEqual(self.bild(s), ["z6", "z7", "z8", "z9"])
+        self.assertEqual(s.cursor.y, 3)
+        s.resize(10, 40)
+        self.assertEqual(self.bild(s), [f"z{i}" for i in range(10)])
+        self.assertEqual(s.cursor.y, 9)
+
+    def test_unter_dem_alternativbildschirm_bleibt_der_hauptschirm_heil(self):
+        s = self.schirm("eins\r\nzwei\x1b[?1049h")
+        s.resize(3, 40)
+        s.resize(10, 40)
+        import pyte
+        pyte.Stream(s).feed("\x1b[?1049l")
+        self.assertEqual(self.bild(s)[:2], ["eins", "zwei"])
+        self.assertEqual(s.cursor.y, 1)
+
+
+class ErweiterteTasten(unittest.TestCase):
+    def test_frage_wird_beantwortet_und_einschalten_gemerkt(self):
+        from vdterm.emulator import TastenProtokoll
+        p = TastenProtokoll()
+        sicht, antwort = p.filtern(b"a\x1b[?u\x1b[cb")
+        self.assertEqual((sicht, antwort), (b"ab", b"\x1b[?0u\x1b[?62;22c"))
+        self.assertEqual(p.filtern(b"\x1b[>5u\x1b[>4;2mc"), (b"c", b""))
+        self.assertTrue(p.an)
+        p.filtern(b"\x1b[<u")
+        self.assertFalse(p.an)
+
+    def test_ueber_zwei_lesevorgaenge_verteilt(self):
+        from vdterm.emulator import TastenProtokoll
+        p = TastenProtokoll()
+        self.assertEqual(p.filtern(b"x\x1b[>")[0], b"x")
+        self.assertEqual(p.filtern(b"5uy")[0], b"y")
+        self.assertTrue(p.an)
+        self.assertEqual(p.filtern(b"\x1b[38;2;1;2;3mz")[0], b"\x1b[38;2;1;2;3mz")
+
+    def test_strg_und_umschalt_enter(self):
+        from PyQt6.QtCore import Qt
+
+        from vdterm.emulator import enter_mit_zusatz
+        m = Qt.KeyboardModifier
+        self.assertEqual(enter_mit_zusatz(Qt.Key.Key_Return, m.ControlModifier), b"\x1b[13;5u")
+        self.assertEqual(enter_mit_zusatz(Qt.Key.Key_Return, m.ShiftModifier), b"\x1b[13;2u")
+        self.assertIsNone(enter_mit_zusatz(Qt.Key.Key_Return, m.NoModifier))
+
+
 class Alternativbildschirm(unittest.TestCase):
     def _sichtbar(self, t):
         return " | ".join("".join(c.data for _, c in sorted(t.screen.buffer[y].items())).strip() for y in range(t.screen.lines))
