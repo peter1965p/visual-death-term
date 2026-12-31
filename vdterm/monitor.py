@@ -7,7 +7,7 @@ from PyQt6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QLinearGradient, Q
 from PyQt6.QtWidgets import QDialog, QInputDialog, QMenu, QWidget
 
 from . import farben as f
-from . import messwerte, nutzung
+from . import limits, messwerte, nutzung
 from .modellwahl import ModellDialog
 
 RAND, LUECKE, INNEN = 10, 10, 16
@@ -91,7 +91,7 @@ class Monitor(QWidget):
 
     def modell_dialog(self) -> ModellDialog:
         k = self.ki or {}
-        return ModellDialog(nutzung.modellname(k.get("modell", "")), k.get("woche_pct", 0.0), k.get("kontext", 0), self.window())
+        return ModellDialog(nutzung.modellname(k.get("modell", "")), limits.lesen().get("woche", (k.get("woche_pct", 0.0),))[0], k.get("kontext", 0), self.window())
 
     def modell_waehlen(self):
         d = self.modell_dialog()
@@ -232,14 +232,22 @@ class Monitor(QWidget):
             x += breite + 30
 
     def _limits(self, p, r):
-        i = self._karte(p, r, "Claude-Limits", "Schätzung aus den lokalen Sitzungen")
+        echt = limits.lesen()
+        i = self._karte(p, r, "Claude-Limits", "laut Claude Code" if echt else "Schätzung aus den lokalen Sitzungen")
         k = self.ki
         if not k:
             self._text(p, QRectF(i.x(), i.y(), i.width(), 20), "Nutzung wird gelesen …", f.GEDAEMPFT)
             return
+        def zeile(name, schluessel, schaetzung, text):
+            if schluessel not in echt:
+                return (name, schaetzung, text, None)
+            anteil, reset = echt[schluessel]
+            wann = nutzung.uhrzeit(reset) if schluessel == "fenster" else datetime.fromtimestamp(reset).strftime("%d.%m. %H:%M")
+            return (name, anteil, f"{round(anteil * 100)} %  ·  Reset {wann}", None)
+
         fenster = f"{int(k['fenster_pct'] * 100)} %  ·  Reset {nutzung.uhrzeit(k['fenster_reset'])}" if k["aktiv"] else "startet mit der nächsten Nachricht"
-        zeilen = (("5 Stunden", k["fenster_pct"] if k["aktiv"] else 0, fenster, None),
-                  ("Woche", k["woche_pct"], f"{int(k['woche_pct'] * 100)} %  ·  {nutzung.kurz(k['woche'])}", None),
+        zeilen = (zeile("5 Stunden", "fenster", k["fenster_pct"] if k["aktiv"] else 0, fenster),
+                  zeile("Woche", "woche", k["woche_pct"], f"{int(k['woche_pct'] * 100)} %  ·  {nutzung.kurz(k['woche'])}"),
                   ("Kontext", k["kontext_pct"], f"{int(k['kontext_pct'] * 100)} %  ·  {nutzung.kurz(k['kontext'])} von {nutzung.kurz(k['kontext_max'])}", f.BLAU))
         rechts = min(230.0, i.width() * 0.45)
         for n, (name, anteil, text, farbe) in enumerate(zeilen):

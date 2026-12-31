@@ -46,3 +46,13 @@ Die Werte stammen aus den lokalen Sitzungsdateien von Claude Code (`~/.claude/pr
 ## Lizenz
 
 GPL-3.0
+
+## Echte Claude-Limits im Monitor
+
+Claude Code gibt die Abo-Limits nur an eine Statuszeile. Wer sie statt der Schätzung sehen will, trägt in `~/.claude/settings.json` ein:
+
+```json
+"statusLine": { "type": "command", "command": "python3 -B \"$HOME/Programme/visual-death-term/vdterm/limits.py\"" }
+```
+
+Beim Systempaket den Pfad entsprechend anpassen. Gespeichert werden nur Prozentwerte und Reset-Zeiten.
